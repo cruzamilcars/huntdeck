@@ -30,6 +30,7 @@ class ResultModules(BaseModel):
     geolocation: dict[str, Any] = Field(default_factory=dict)
     relationship_graph: dict[str, Any] = Field(default_factory=dict)
     community_reports: list[dict[str, Any]] = Field(default_factory=list)
+    onchain: dict[str, Any] = Field(default_factory=dict)
 
 
 class TacticalMappings(BaseModel):

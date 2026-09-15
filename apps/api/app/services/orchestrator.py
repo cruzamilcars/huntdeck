@@ -327,6 +327,14 @@ class InvestigationOrchestrator:
         return RiskSummary(score=max_score, severity=severity)
 
     def _merge_modules(self, observations: list[McpObservation]) -> ResultModules:
+        onchain_sources = {
+            "mcp-etherscan",
+            "mcp-blockscout",
+            "mcp-mempoolspace",
+            "mcp-goplus",
+            "mcp-dexscreener",
+            "mcp-solana",
+        }
         return ResultModules(
             reputation={
                 observation.source: observation.reputation
@@ -347,6 +355,11 @@ class InvestigationOrchestrator:
                 for observation in observations
                 for report in observation.community_reports
             ],
+            onchain={
+                observation.source: observation.raw
+                for observation in observations
+                if observation.source in onchain_sources
+            },
         )
 
     def _relationship_nodes(self, observations: list[McpObservation]) -> list[dict[str, str]]:

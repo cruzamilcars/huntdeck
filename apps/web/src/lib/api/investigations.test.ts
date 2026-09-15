@@ -30,6 +30,7 @@ function reportFixture(): InvestigationResponse {
       geolocation: {},
       relationship_graph: { nodes: [], edges: [] },
       community_reports: [],
+      onchain: {},
     },
     mappings: { mitre_attack: [], nist: [], iso: [] },
     playbooks: [],

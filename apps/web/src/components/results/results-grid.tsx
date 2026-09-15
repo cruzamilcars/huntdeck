@@ -3,6 +3,7 @@ import { memo } from "react";
 import type { InvestigationResponse } from "@/lib/api/types";
 
 import { ModulePanel } from "./module-panel";
+import { OnchainPanel } from "./onchain-panel";
 
 export const ResultsGrid = memo(function ResultsGrid({
   result,
@@ -17,6 +18,8 @@ export const ResultsGrid = memo(function ResultsGrid({
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <OnchainPanel result={result} />
+
       <ModulePanel title="Reputation" meta={`${reputationEntries.length} sources`}>
         <div className="space-y-3">
           {reputationEntries.map(([source, value]) => (

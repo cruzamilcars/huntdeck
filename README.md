@@ -8,10 +8,11 @@
 Cloud-native IOC (Indicator of Compromise) investigation hub. A SaaS-style MVP
 for threat intelligence:
 
-> **Paste an IOC — IP, domain, URL, hash, email, phone or social handle — and
-> get one normalized tactical report in seconds:** risk score, reputation from
-> **12 real threat-intel sources**, MITRE ATT&CK / NIST / ISO mappings,
-> analyst playbooks, relationship graph and PDF/CSV export.
+> **Paste an IOC — IP, domain, URL, hash, email, phone, social handle, EVM/Bitcoin/Solana
+> wallet, transaction hash or ENS name — and get one normalized tactical report in
+> seconds:** risk score, reputation from **23 real threat-intel and on-chain sources**,
+> MITRE ATT&CK / NIST / ISO mappings, analyst playbooks, relationship graph and
+> PDF/CSV export.
 
 ![HuntDeck investigation console](docs/huntdeck-investigation.png)
 
@@ -27,12 +28,13 @@ to do next — locally, with your own keys (BYOK), never sending data anywhere.
 
 | | |
 | --- | --- |
-| 🔎 **12 real providers** | VirusTotal · Shodan · AbuseIPDB · RDAP · urlscan.io · HIBP · OpenCNAM · AlienVault OTX · GreyNoise · URLhaus (abuse.ch) · MISP (your instance) · Social Presence |
+| 🔎 **23 real providers** | VirusTotal · Shodan · AbuseIPDB · RDAP · urlscan.io · HIBP · OpenCNAM · AlienVault OTX · GreyNoise · URLhaus · IntelX · Hunter.io · crt.sh · ThreatFox · MISP (your instance) · OpenCTI (your instance) · Etherscan · Blockscout · mempool.space · GoPlus Security · Dexscreener · Solana RPC · Social Presence |
+| ⛓️ **Web3 IOCs** | EVM/Bitcoin/Solana wallets, transaction hashes and ENS names: honeypot/blacklist checks, liquidity and trading signals, wallet accumulation patterns, tx tracing |
 | 🧭 **Analyst playbooks** | Next-step guidance per IOC type distilled from the open-source Anthropic Cybersecurity Skills library |
 | 🗺️ **Framework mappings** | MITRE ATT&CK techniques + tiered NIST CSF 2.0 and ISO 27001 controls by severity |
 | 👁️ **Provider transparency** | Dashboard panel shows exactly which sources are live vs mocked and which API key unlocks each |
 | ⏱️ **Watchlist auto-recheck** | Tracked IOCs refresh themselves (TTL-based, quota-bounded) so verdicts never go stale |
-| 📦 **Ops-ready** | SQLite persistence out of the box (Supabase optional), freemium quota, service API keys for SIEM/CI, rate limiting, security headers |
+| 📦 **Ops-ready** | SQLite persistence out of the box (Supabase optional), freemium quota, service API keys for SIEM/CI, rate limiting, security headers, history retention |
 
 - **Next.js** (App Router, TypeScript, Tailwind) tactical frontend — terminal-style
   IOC search and rigid modular result panels.
@@ -52,22 +54,25 @@ to do next — locally, with your own keys (BYOK), never sending data anywhere.
 normalized tactical report: risk score, reputation, geolocation, relationship
 graph, community reports and MITRE/NIST/ISO mappings, with PDF/CSV export.
 
-> **Provider status:** **all twelve providers are real adapters** — VirusTotal,
-> AbuseIPDB, Shodan, Have I Been Pwned, OpenCNAM, AlienVault OTX, GreyNoise
-> and URLhaus (abuse.ch) need their free `*_API_KEY` env vars; MISP needs your
-> instance's `MISP_URL` + `MISP_API_KEY`; all of them default to mocks when
-> unset; **urlscan.io, RDAP
-> and Social Presence are always live without a key** (RDAP uses the bootstrap
-> registry at rdap.org; urlscan.io serves its search API anonymously with a
-> reduced quota — add `URLSCAN_API_KEY` to lift it; Social Presence checks
-> GitHub/Reddit/Telegram for handle attribution). RDAP enriches every IP/domain
-> investigation with registrar, dates, nameservers and contact country;
-> urlscan is the evaluated alternative to Firecrawl for URL/DOMAIN
-> web-harvesting; HIBP reports email breaches (score/verdict per data class);
-> OpenCNAM attributes phone numbers to carriers; OTX adds open-source threat
-> pulses to every IP/domain/URL/hash. **No mock providers remain in the
-> investigation paths.** Run
-> `python scripts/verify-integrations.py` from `apps/api` to probe every
+> **Provider status:** **all twenty-three providers are real adapters** — the
+> eight keyed ones (VirusTotal, AbuseIPDB, Shodan, HIBP, OpenCNAM, OTX,
+> GreyNoise, URLhaus) need their free `*_API_KEY` env vars; four more keyed
+> (IntelX, Hunter.io, ThreatFox, Etherscan) likewise; MISP needs your
+> instance's `MISP_URL` + `MISP_API_KEY`; OpenCTI needs `OPENCTI_URL` +
+> `OPENCTI_API_KEY`; all of them default to mocks when unset. **Nine are
+> always live without a key**: RDAP (bootstrap registry at rdap.org),
+> urlscan.io (anonymous search with reduced quota — add `URLSCAN_API_KEY`
+> to lift it), Social Presence (GitHub/Reddit/Telegram handle attribution),
+> crt.sh (CT-log subdomain discovery), Blockscout (ETH balances/scam flags/
+> ENS), mempool.space (BTC address activity), GoPlus Security (token/wallet
+> risk), Dexscreener (liquidity/trading) and the public Solana RPC — the
+> last five give every web3 investigation real on-chain evidence out of the
+> box. RDAP enriches every IP/domain investigation with registrar, dates,
+> nameservers and contact country; HIBP reports email breaches; OpenCNAM
+> attributes phone numbers to carriers; OTX adds open-source threat pulses
+> to every IP/domain/URL/hash. **No mock-only paths remain: without any keys
+> you still get 9 live sources plus deterministic mocks for the rest.** Run
+> `python scripts/verify-integrations.py` from apps/api to probe every
 > configured integration against its live API; `pytest -m integration` runs
 > the same checks as contract tests.
 
@@ -255,6 +260,7 @@ the roadmap in the open issues and the provider status note above.
 
 `npm run dev:web`, `npm run dev:api`, `npm run lint`, `npm test`, `pytest`.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow and check list.
+Deploying to Railway/Fly or self-hosting? See [docs/deployment.md](docs/deployment.md).
 
 ### CI status
 

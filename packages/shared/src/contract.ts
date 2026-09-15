@@ -20,7 +20,21 @@ export type IocType =
   | "email"
   | "phone"
   | "social_handle"
+  | "ethereum_address"
+  | "bitcoin_address"
+  | "solana_address"
+  | "tx_hash"
+  | "ens_name"
   | "unknown";
+
+/** IOC types whose evidence is primarily on-chain (wallets, txs, ENS). */
+export const WEB3_IOC_TYPES: ReadonlySet<string> = new Set([
+  "ethereum_address",
+  "bitcoin_address",
+  "solana_address",
+  "tx_hash",
+  "ens_name",
+]);
 
 export type Severity = "unknown" | "low" | "medium" | "high" | "critical";
 
@@ -44,6 +58,8 @@ export interface InvestigationResponse {
       edges: Array<Record<string, string>>;
     };
     community_reports: Array<Record<string, unknown>>;
+    /** Raw on-chain evidence keyed by provider (web3 IOC types only). */
+    onchain: Record<string, Record<string, unknown>>;
   };
   mappings: {
     mitre_attack: Array<Record<string, string>>;

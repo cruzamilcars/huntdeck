@@ -7,4 +7,5 @@ export type {
   ProviderStatus,
   Severity,
 } from "@huntdeck/shared";
+export { WEB3_IOC_TYPES } from "@huntdeck/shared";
 

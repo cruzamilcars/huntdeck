@@ -95,6 +95,32 @@ def test_parse_unknown_iocs(value: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected_type", "expected_normalized"),
+    [
+        ("hxxp://evil[.]com/malware", IocType.URL, "http://evil.com/malware"),
+        ("hxxps://evil[.]com/login?u=1", IocType.URL, "https://evil.com/login?u=1"),
+        ("HXXP://EVIL[.]COM/x", IocType.URL, "http://evil.com/x"),
+        ("hxxp[://]evil[.]com/y", IocType.URL, "http://evil.com/y"),
+        ("evil[.]com", IocType.DOMAIN, "evil.com"),
+        ("evil(.)com", IocType.DOMAIN, "evil.com"),
+        ("evil[dot]com", IocType.DOMAIN, "evil.com"),
+        ("1[.]2[.]3[.]4", IocType.IPV4, "1.2.3.4"),
+        ("user[@]example[.]com", IocType.EMAIL, "user@example.com"),
+        ("user[at]example[.]com", IocType.EMAIL, "user@example.com"),
+    ],
+)
+def test_parse_defanged_iocs_are_refanged(
+    value: str, expected_type: IocType, expected_normalized: str
+) -> None:
+    parsed = parse_ioc(value)
+
+    assert parsed.type == expected_type
+    assert parsed.normalized == expected_normalized
+    # The analyst's original paste is preserved for audit trail.
+    assert parsed.raw == value.strip()
+
+
+@pytest.mark.parametrize(
     "value",
     [
         "@",

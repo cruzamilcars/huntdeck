@@ -30,6 +30,39 @@ SOCIAL_PROFILE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Defanged IOCs as pasted from threat reports, emails and TIPs
+# (hxxp://evil[.]com, user[@]example[.]com, 1[.]2[.]3[.]4).
+# MISP / OpenCTI / VirusTotal all refang on ingest; the hub does the same so
+# a defanged paste investigates the real indicator instead of UNKNOWN.
+_REFANG_SCHEME_RE = re.compile(r"^hxx?ps?://", re.IGNORECASE)
+_REFANG_DOT_RES = (
+    re.compile(r"\[\.\]"),
+    re.compile(r"\(\.\)"),
+    re.compile(r"\{\.\}"),
+    re.compile(r"\[dot\]", re.IGNORECASE),
+)
+_REFANG_AT_RES = (
+    re.compile(r"\[@\]"),
+    re.compile(r"\(@\)"),
+    re.compile(r"\{\@\}"),
+    re.compile(r"\[at\]", re.IGNORECASE),
+    re.compile(r"\(at\)", re.IGNORECASE),
+)
+
+
+def _refang(value: str) -> str:
+    """Restore a defanged indicator to its fang form (stdlib only)."""
+    fang = value.replace("[://]", "://").replace("[:]", ":")
+    scheme = _REFANG_SCHEME_RE.match(fang)
+    if scheme:
+        secure = "s" in scheme.group(0).lower()
+        fang = ("https://" if secure else "http://") + fang[scheme.end() :]
+    for pattern in _REFANG_DOT_RES:
+        fang = pattern.sub(".", fang)
+    for pattern in _REFANG_AT_RES:
+        fang = pattern.sub("@", fang)
+    return fang
+
 
 def parse_ioc(value: str) -> ParsedIoc:
     raw = value.strip()
@@ -38,40 +71,44 @@ def parse_ioc(value: str) -> ParsedIoc:
     if not raw:
         return ParsedIoc(raw=value, normalized="", type=IocType.UNKNOWN)
 
-    hash_type = _parse_hash(raw)
+    # Refang defanged pastes; `raw` keeps the analyst's original input.
+    fang = _refang(raw)
+    normalized = fang
+
+    hash_type = _parse_hash(fang)
     if hash_type != IocType.UNKNOWN:
-        return ParsedIoc(raw=raw, normalized=raw.lower(), type=hash_type)
+        return ParsedIoc(raw=raw, normalized=fang.lower(), type=hash_type)
 
-    ip_type = _parse_ip(raw)
+    ip_type = _parse_ip(fang)
     if ip_type != IocType.UNKNOWN:
-        return ParsedIoc(raw=raw, normalized=str(ipaddress.ip_address(raw)), type=ip_type)
+        return ParsedIoc(raw=raw, normalized=str(ipaddress.ip_address(fang)), type=ip_type)
 
-    crypto_type = _parse_crypto(raw)
+    crypto_type = _parse_crypto(fang)
     if crypto_type != IocType.UNKNOWN:
-        normalized = raw if crypto_type == IocType.BITCOIN_ADDRESS else raw.lower()
+        normalized = fang if crypto_type == IocType.BITCOIN_ADDRESS else fang.lower()
         return ParsedIoc(raw=raw, normalized=normalized, type=crypto_type)
 
-    social = _parse_social(raw)
+    social = _parse_social(fang)
     if social is not None:
-        return social
+        return ParsedIoc(raw=raw, normalized=social.normalized, type=social.type)
 
-    if _looks_like_url(raw):
-        normalized_url = _normalize_url(raw)
+    if _looks_like_url(fang):
+        normalized_url = _normalize_url(fang)
         parsed = urlparse(normalized_url)
         if parsed.hostname:
             return ParsedIoc(raw=raw, normalized=normalized_url, type=IocType.URL)
 
-    if EMAIL_RE.fullmatch(raw):
-        return ParsedIoc(raw=raw, normalized=raw.lower(), type=IocType.EMAIL)
+    if EMAIL_RE.fullmatch(fang):
+        return ParsedIoc(raw=raw, normalized=fang.lower(), type=IocType.EMAIL)
 
-    if DOMAIN_RE.fullmatch(raw):
-        return ParsedIoc(raw=raw, normalized=raw.lower().rstrip("."), type=IocType.DOMAIN)
+    if DOMAIN_RE.fullmatch(fang):
+        return ParsedIoc(raw=raw, normalized=fang.lower().rstrip("."), type=IocType.DOMAIN)
 
-    if IPV4_SHAPE_RE.fullmatch(raw):
-        return ParsedIoc(raw=raw, normalized=raw, type=IocType.UNKNOWN)
+    if IPV4_SHAPE_RE.fullmatch(fang):
+        return ParsedIoc(raw=raw, normalized=fang, type=IocType.UNKNOWN)
 
-    compact_phone = re.sub(r"[\s().-]", "", raw)
-    if PHONE_RE.fullmatch(raw) and 8 <= len(compact_phone.lstrip("+")) <= 15:
+    compact_phone = re.sub(r"[\s().-]", "", fang)
+    if PHONE_RE.fullmatch(fang) and 8 <= len(compact_phone.lstrip("+")) <= 15:
         return ParsedIoc(raw=raw, normalized=compact_phone, type=IocType.PHONE)
 
     return ParsedIoc(raw=raw, normalized=normalized, type=IocType.UNKNOWN)

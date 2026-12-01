@@ -1,7 +1,10 @@
 import csv
 import io
+import json
 import logging
 import re
+import uuid
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -41,7 +44,7 @@ async def investigation_stats(
 @router.get("/export")
 async def export_investigation(
     ioc: str = Query(min_length=1, max_length=4096),
-    format: Literal["csv", "txt"] = Query(default="txt"),
+    format: Literal["csv", "txt", "stix"] = Query(default="txt"),
     user: CurrentUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
@@ -49,12 +52,19 @@ async def export_investigation(
     store=Depends(get_quota_store),
     x_byok_providers: str | None = Header(default=None),
 ) -> Response:
-    """Investigate an IOC and return a SIEM/CI-friendly txt or csv report.
+    """Investigate an IOC and return a SIEM/CI-friendly txt, csv or STIX 2.1 report.
 
     Same quota and BYOK semantics as ``POST /investigations``: malformed
     IOCs are rejected with 422 without consuming quota, exhausted quota
     returns 402 unless BYOK providers are supplied. The investigation is
     persisted best-effort so exports also land in history/stats.
+
+    The ``stix`` format returns a STIX 2.1 ``bundle`` (``application/stix+json``)
+    with an ``identity`` (HuntDeck), an ``indicator`` for the investigated IOC,
+    ``attack-pattern`` objects for the MITRE ATT&CK mappings and ``indicates``
+    relationships — directly ingestible by MISP / OpenCTI. No deprecated
+    ``x-misp-*`` custom properties are emitted (MISP-STIX 2026.11.12 direction);
+    HuntDeck metadata travels in ``description`` fields.
     """
     parsed_ioc = parse_ioc(ioc)
     if parsed_ioc.type == IocType.UNKNOWN:
@@ -93,6 +103,12 @@ async def export_investigation(
         return Response(
             content=_render_csv(result),
             media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    if format == "stix":
+        return Response(
+            content=_render_stix(result),
+            media_type="application/stix+json; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     return Response(
@@ -145,6 +161,156 @@ def _render_txt(result: InvestigationResponse) -> str:
         f"PLAYBOOKS: {', '.join(p.get('title', '') for p in result.playbooks)}",
     ]
     return "\n".join(lines) + "\n"
+
+
+def _stix_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _stix_pattern(ioc_type: str, normalized: str) -> str:
+    """Map a HuntDeck IOC to a STIX 2.1 indicator pattern.
+
+    Core SCOs use the standard STIX 2.1 objects (ipv4-addr, ipv6-addr,
+    domain-name, url, file hashes, email-addr). Wallet / transaction types use
+    the OpenCTI ``cryptocurrency-wallet`` / ``cryptocurrency-transaction``
+    extension objects (see OpenCTI data model docs); phone / social / ENS fall
+    back to ``user-account:account_login`` — the closest core SCO — so the
+    bundle stays ingestible instead of failing the whole document (MISP-STIX
+    2026.11.12 direction: preserve content, never fail the document).
+    """
+    escaped = normalized.replace("'", "\\'")
+    match str(ioc_type):
+        case "ipv4":
+            return f"[ipv4-addr:value='{escaped}']"
+        case "ipv6":
+            return f"[ipv6-addr:value='{escaped}']"
+        case "domain":
+            return f"[domain-name:value='{escaped}']"
+        case "url":
+            return f"[url:value='{escaped}']"
+        case "md5":
+            return f"[file:hashes.'MD5'='{escaped}']"
+        case "sha1":
+            return f"[file:hashes.'SHA1'='{escaped}']"
+        case "sha256":
+            return f"[file:hashes.'SHA-256'='{escaped}']"
+        case "email":
+            return f"[email-addr:value='{escaped}']"
+        case "phone" | "social_handle" | "ens_name":
+            login = escaped.split("/", 1)[-1] if "/" in escaped else escaped
+            return f"[user-account:account_login='{login}']"
+        case "ethereum_address" | "bitcoin_address" | "solana_address":
+            return f"[cryptocurrency-wallet:address='{escaped}']"
+        case "tx_hash":
+            return f"[cryptocurrency-transaction:hash='{escaped}']"
+        case _:
+            return f"[artifact:description='{str(ioc_type)}:{escaped}']"
+
+
+def _stix_attack_url(technique_id: str) -> str:
+    base = technique_id.split(".")[0]
+    if "." in technique_id:
+        return f"https://attack.mitre.org/techniques/{base}/{technique_id.split('.')[1]}"
+    return f"https://attack.mitre.org/techniques/{base}"
+
+
+def _render_stix(result: InvestigationResponse) -> str:
+    """Render the investigation as a STIX 2.1 bundle (stdlib only)."""
+    now = _stix_now()
+    ioc_type = str(result.ioc.type)
+    normalized = result.ioc.normalized
+
+    identity_id = f"identity--{uuid.uuid5(uuid.NAMESPACE_DNS, 'huntdeck')}"
+    indicator_id = (
+        f"indicator--{uuid.uuid5(uuid.NAMESPACE_URL, f'huntdeck:{ioc_type}:{normalized}')}"
+    )
+    severity = str(result.risk.severity)
+    labels = (
+        ["malicious-activity"]
+        if severity in {"high", "critical"}
+        else (["suspicious"] if severity in {"low", "medium"} else [])
+    )
+
+    description = (
+        f"HuntDeck investigation of {ioc_type} {normalized}. "
+        f"RAW: {result.ioc.raw}. Risk {severity}/{result.risk.score}. "
+        f"Sources: {', '.join(result.sources) or 'none'}. "
+        f"MCP: {', '.join(result.mcp_servers_queried) or 'none'}. "
+        f"BYOK: {result.used_byok}."
+    )
+    indicator = {
+        "type": "indicator",
+        "spec_version": "2.1",
+        "id": indicator_id,
+        "created": now,
+        "modified": now,
+        "name": f"HuntDeck: {ioc_type} {normalized}",
+        "description": description,
+        "pattern": _stix_pattern(ioc_type, normalized),
+        "pattern_type": "stix",
+        "valid_from": now,
+        "labels": labels,
+        "confidence": int(result.risk.score),
+    }
+
+    objects: list[dict] = [
+        {
+            "type": "identity",
+            "spec_version": "2.1",
+            "id": identity_id,
+            "created": now,
+            "modified": now,
+            "name": "HuntDeck",
+            "description": "HuntDeck OSINT investigation hub",
+            "identity_class": "system",
+        },
+        indicator,
+    ]
+    for item in result.mappings.mitre_attack:
+        technique_id = str(item.get("id", "")).strip()
+        if not technique_id:
+            continue
+        attack_id = (
+            f"attack-pattern--{uuid.uuid5(uuid.NAMESPACE_URL, f'mitre-attack:{technique_id}')}"
+        )
+        objects.append(
+            {
+                "type": "attack-pattern",
+                "spec_version": "2.1",
+                "id": attack_id,
+                "created": now,
+                "modified": now,
+                "name": str(item.get("name", technique_id)),
+                "description": str(item.get("reason", "")),
+                "external_references": [
+                    {
+                        "source_name": "mitre-attack",
+                        "external_id": technique_id,
+                        "url": _stix_attack_url(technique_id),
+                    }
+                ],
+            }
+        )
+        objects.append(
+            {
+                "type": "relationship",
+                "spec_version": "2.1",
+                "id": f"relationship--{uuid.uuid5(uuid.NAMESPACE_URL, f'{indicator_id}:{attack_id}')}",
+                "created": now,
+                "modified": now,
+                "relationship_type": "indicates",
+                "source_ref": indicator_id,
+                "target_ref": attack_id,
+                "description": f"{normalized} indicates {technique_id}",
+            }
+        )
+
+    bundle = {
+        "type": "bundle",
+        "id": f"bundle--{uuid.uuid4()}",
+        "objects": objects,
+    }
+    return json.dumps(bundle, indent=2)
 
 
 @router.post("", response_model=InvestigationResponse, status_code=status.HTTP_200_OK)

@@ -1,4 +1,52 @@
 import type { InvestigationResponse } from "@/lib/api/types";
+import type { SessionContext } from "@/lib/api/session";
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+export type ServerExportFormat = "txt" | "csv" | "stix";
+
+/**
+ * Download a fresh server-side export for an IOC.
+ *
+ * Unlike the client-side snapshot helpers below, this hits
+ * `GET /api/v1/investigations/export`, which re-runs the investigation
+ * server-side (refang + quota-tracked + persisted to history/stats) and
+ * renders the SIEM/TIP-friendly formats: plain-text tactical report (txt),
+ * field/value rows (csv) or a STIX 2.1 bundle (stix) ingestible by
+ * MISP / OpenCTI. Each call consumes one quota unit (402 when exhausted
+ * unless BYOK is configured).
+ */
+export async function downloadServerExport(
+  ioc: string,
+  format: ServerExportFormat,
+  session: SessionContext | null = null
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (session?.accessToken) {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  }
+
+  const url =
+    `${API_BASE_URL}/api/v1/investigations/export` +
+    `?ioc=${encodeURIComponent(ioc)}&format=${format}`;
+  const response = await fetch(url, { headers });
+
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.detail ?? "Server export failed.");
+  }
+
+  const blob = await response.blob();
+  downloadBlob(blob, filenameFromDisposition(response.headers.get("content-disposition"), format));
+}
+
+function filenameFromDisposition(
+  disposition: string | null,
+  format: ServerExportFormat
+): string {
+  const match = disposition?.match(/filename="([^"]+)"/)?.[1];
+  return match ?? `huntdeck-export.${format}`;
+}
 
 export function exportInvestigationCsv(result: InvestigationResponse): void {
   const rows = [
@@ -56,8 +104,8 @@ function escapeCsv(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-function downloadBlob(content: string, filename: string, type: string): void {
-  const blob = new Blob([content], { type });
+function downloadBlob(content: string | Blob, filename: string, type?: string): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

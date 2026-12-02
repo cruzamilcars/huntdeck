@@ -161,7 +161,7 @@ export function InvestigationConsole() {
               </div>
             </div>
           </section>
-          <ExportControls result={result} />
+          <ExportControls result={result} session={session} />
           <ResultsGrid result={result} onPivot={handlePivot} />
         </>
       ) : (

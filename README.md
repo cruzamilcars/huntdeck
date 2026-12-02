@@ -35,6 +35,7 @@ to do next — locally, with your own keys (BYOK), never sending data anywhere.
 | 🗺️ **Framework mappings** | MITRE ATT&CK techniques + tiered NIST CSF 2.0 and ISO 27001 controls by severity |
 | 👁️ **Provider transparency** | Dashboard panel shows exactly which sources are live vs mocked and which API key unlocks each |
 | ⏱️ **Watchlist auto-recheck** | Tracked IOCs refresh themselves (TTL-based, quota-bounded) so verdicts never go stale |
+| 📦 **Bulk triage** | Investigate up to 25 IOCs in one round-trip (`POST /api/v1/investigations/bulk`) with per-item errors — built for alert lists and SOAR |
 | 📦 **Ops-ready** | SQLite persistence out of the box (Supabase optional), freemium quota, service API keys for SIEM/CI, rate limiting, security headers, history retention |
 
 - **Next.js** (App Router, TypeScript, Tailwind) tactical frontend — terminal-style

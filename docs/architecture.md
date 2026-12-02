@@ -164,6 +164,28 @@ Sin key configurada, los adapters key-gated caen a mocks deterministas;
 `GET /api/v1/system/providers` reporta el estado real/mock de cada uno y el
 dashboard lo renderiza en el panel "Provider status".
 
+## Bulk investigations (triage)
+
+`POST /api/v1/investigations/bulk` investiga hasta 25 IOCs en un solo
+round-trip — el caso SOC/SOAR de pegar la lista de una alerta en vez de N
+llamadas:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/investigations/bulk \
+  -H "Content-Type: application/json" \
+  -d '{"iocs": ["8.8.8.8", "example.com", "44d88612fea8a8f36de82e1278abb02f"]}'
+```
+
+Responde `{ results: InvestigationResponse[], errors: [{ ioc, status, detail }],
+summary: { requested, unique, succeeded, failed } }`. Decisiones de diseño
+anti-obsolescencia: sin dependencias externas nuevas (reusa orquestador y
+adapters), deduplicación exacta (un IOC repetido no quema cuota dos veces),
+cuota freemium/BYOK reservada por IOC (malformados = error 422 sin consumir,
+agotamiento = error 402 por item), concurrencia acotada (semáforo de 5) y
+aislamiento por item (un IOC fallido nunca tumba el lote). Cada éxito se
+persiste best-effort como el endpoint simple, así el bulk también alimenta
+history/stats.
+
 ## Watchlist con auto-recheck
 
 `GET /api/v1/watchlist` refresca perezosamente los items obsoletos: los nunca

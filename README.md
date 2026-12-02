@@ -12,7 +12,8 @@ for threat intelligence:
 > wallet, transaction hash or ENS name — and get one normalized tactical report in
 > seconds:** risk score, reputation from **23 real threat-intel and on-chain sources**,
 > MITRE ATT&CK / NIST / ISO mappings, analyst playbooks, relationship graph and
-> PDF/CSV export.
+> PDF/CSV export — plus server-side TXT/CSV and STIX 2.1 bundles for SIEM/TIP
+> ingestion (see [docs/export-ingestion.md](docs/export-ingestion.md)).
 
 ![HuntDeck investigation console](docs/huntdeck-investigation.png)
 
@@ -52,7 +53,8 @@ to do next — locally, with your own keys (BYOK), never sending data anywhere.
 
 **v0.1.0 MVP — working end to end.** Paste an IOC into the console and get a
 normalized tactical report: risk score, reputation, geolocation, relationship
-graph, community reports and MITRE/NIST/ISO mappings, with PDF/CSV export.
+graph, community reports and MITRE/NIST/ISO mappings, with PDF/CSV export and
+server-side TXT/STIX downloads for SIEM/TIP ingestion.
 
 > **Provider status:** **all twenty-three providers are real adapters** — the
 > eight keyed ones (VirusTotal, AbuseIPDB, Shodan, HIBP, OpenCNAM, OTX,
@@ -89,7 +91,10 @@ graph, community reports and MITRE/NIST/ISO mappings, with PDF/CSV export.
 > **Service API keys** (SIEM/CI integration without Supabase) are managed via
 > CLI and validated as `X-API-Key` or Bearer:
 > `python -m app.cli apikey create --name ci-bot --org dev-org` (plaintext
-> printed once; only the SHA-256 hash is stored).
+> printed once; only the SHA-256 hash is stored). Server-side exports
+> (`GET /api/v1/investigations/export?ioc=…&format=txt|csv|stix`) accept the
+> same keys — see [docs/export-ingestion.md](docs/export-ingestion.md) for
+> curl recipes and Splunk / Elastic / Sentinel / MISP / OpenCTI ingestion.
 
 ## Preview
 

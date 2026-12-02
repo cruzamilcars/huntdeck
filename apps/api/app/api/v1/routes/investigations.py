@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -13,13 +14,23 @@ from app.core.config import Settings, get_settings
 from app.core.security import CurrentUser, get_current_user
 from app.domain.ioc.parser import parse_ioc
 from app.domain.ioc.types import IocType
-from app.domain.quota.service import get_quota_service, get_quota_store
-from app.schemas.investigation import InvestigationRequest, InvestigationResponse
+from app.domain.quota.service import QuotaDecision, get_quota_service, get_quota_store
+from app.schemas.investigation import (
+    BulkInvestigationRequest,
+    BulkInvestigationResponse,
+    BulkItemError,
+    BulkSummary,
+    InvestigationRequest,
+    InvestigationResponse,
+)
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/investigations", tags=["investigations"])
+
+MAX_BULK_IOCS = 25
+_BULK_CONCURRENCY = 5
 
 
 @router.get("/history", response_model=list[dict])
@@ -311,6 +322,109 @@ def _render_stix(result: InvestigationResponse) -> str:
         "objects": objects,
     }
     return json.dumps(bundle, indent=2)
+
+
+@router.post("/bulk", response_model=BulkInvestigationResponse, status_code=status.HTTP_200_OK)
+async def investigate_bulk(
+    payload: BulkInvestigationRequest,
+    user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
+    quota_service=Depends(get_quota_service),
+    store=Depends(get_quota_store),
+    x_byok_providers: str | None = Header(default=None),
+) -> BulkInvestigationResponse:
+    """Investigate up to ``MAX_BULK_IOCS`` IOCs in one round-trip (alert triage / SOAR).
+
+    Same quota and BYOK semantics as ``POST /investigations``, applied per IOC:
+    malformed IOCs are reported as ``422`` errors without consuming quota, and
+    quota exhaustion is reported per item as ``402``. Exact duplicates are
+    investigated once (first-seen order) so a pasted alert list never burns
+    quota twice. Investigations run with bounded concurrency and per-item
+    isolation — one failing IOC or provider never fails the batch.
+    Each successful investigation is persisted best-effort like the single
+    endpoint so bulk results also land in history/stats.
+    """
+    byok_providers = {
+        provider.strip() for provider in (x_byok_providers or "").split(",") if provider.strip()
+    }
+
+    seen: set[str] = set()
+    unique_iocs: list[str] = []
+    for raw in payload.iocs:
+        if raw not in seen:
+            seen.add(raw)
+            unique_iocs.append(raw)
+
+    # (input index, error) so the final error list follows request order.
+    errors: list[tuple[int, BulkItemError]] = []
+    pending: list[tuple[int, str, QuotaDecision]] = []
+    for index, raw in enumerate(unique_iocs):
+        if parse_ioc(raw).type == IocType.UNKNOWN:
+            errors.append(
+                (index, BulkItemError(ioc=raw, status=422, detail="Unsupported or malformed IOC."))
+            )
+            continue
+        decision = quota_service.reserve(user, settings.daily_free_quota, byok_providers)
+        if not decision.allowed:
+            errors.append(
+                (
+                    index,
+                    BulkItemError(
+                        ioc=raw,
+                        status=402,
+                        detail="Daily free quota exhausted. Configure BYOK to continue.",
+                    ),
+                )
+            )
+            continue
+        pending.append((index, raw, decision))
+
+    semaphore = asyncio.Semaphore(_BULK_CONCURRENCY)
+
+    async def _investigate_one(raw: str, decision) -> InvestigationResponse:
+        async with semaphore:
+            result = await orchestrator.investigate(
+                raw,
+                used_byok=decision.used_byok,
+                quota={
+                    "free_queries_used": decision.free_queries_used,
+                    "byok_queries_used": decision.byok_queries_used,
+                    "reason": decision.reason,
+                    "daily_free_quota": settings.daily_free_quota,
+                },
+            )
+        try:
+            store.save_investigation(user, result)
+        except Exception:  # noqa: BLE001 - persistence must never break the response
+            logger.exception("Failed to persist investigation")
+        return result
+
+    outcomes = await asyncio.gather(
+        *(_investigate_one(raw, decision) for _, raw, decision in pending),
+        return_exceptions=True,
+    )
+    results: list[InvestigationResponse] = []
+    for (index, raw, _), outcome in zip(pending, outcomes):
+        if isinstance(outcome, Exception):
+            logger.warning("bulk.investigation.failed", extra={"ioc": raw, "error": str(outcome)})
+            errors.append(
+                (index, BulkItemError(ioc=raw, status=500, detail="Investigation failed."))
+            )
+        else:
+            results.append(outcome)
+
+    errors.sort(key=lambda item: item[0])
+    return BulkInvestigationResponse(
+        results=results,
+        errors=[error for _, error in errors],
+        summary=BulkSummary(
+            requested=len(payload.iocs),
+            unique=len(unique_iocs),
+            succeeded=len(results),
+            failed=len(errors),
+        ),
+    )
 
 
 @router.post("", response_model=InvestigationResponse, status_code=status.HTTP_200_OK)

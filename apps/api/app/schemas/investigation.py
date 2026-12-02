@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -54,3 +54,28 @@ class InvestigationResponse(BaseModel):
 class ProviderPlan(BaseModel):
     ioc_type: IocType
     providers: list[str]
+
+
+class BulkInvestigationRequest(BaseModel):
+    iocs: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(
+        min_length=1, max_length=25
+    )
+
+
+class BulkItemError(BaseModel):
+    ioc: str
+    status: int
+    detail: str
+
+
+class BulkSummary(BaseModel):
+    requested: int
+    unique: int
+    succeeded: int
+    failed: int
+
+
+class BulkInvestigationResponse(BaseModel):
+    results: list[InvestigationResponse]
+    errors: list[BulkItemError]
+    summary: BulkSummary

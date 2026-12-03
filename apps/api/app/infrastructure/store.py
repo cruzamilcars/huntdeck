@@ -180,6 +180,30 @@ class SqliteStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def recent_investigations(
+        self,
+        user: CurrentUser,
+        since_iso: str,
+        limit: int = 2000,
+    ) -> list[dict]:
+        """Raw investigation rows inside a time window for trend aggregation.
+
+        Returns newest-first rows carrying ``normalized_ioc``, ``ioc_type``,
+        ``risk_score``, ``severity``, ``created_at`` and ``result_json``
+        (JSON string). Callers aggregate in Python via
+        :func:`app.services.trending.build_trending`.
+        """
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT normalized_ioc, ioc_type, risk_score, severity, "
+                "       created_at, result_json "
+                "FROM investigations "
+                "WHERE org_id = ? AND user_id = ? AND created_at >= ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (user.org_id, user.user_id, since_iso, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def stats(self, user: CurrentUser, days: int = 14) -> dict:
         with self._lock:
             total = self._connection.execute(

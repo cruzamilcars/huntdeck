@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     watchlist_recheck_max: int = Field(
         default=3, description="Max watchlist auto-rechecks per listing request"
     )
+    trending_freshness_ttl_hours: int = Field(
+        default=72,
+        description="Trend items unseen for longer than this are flagged stale (revalidate).",
+    )
     investigation_retention_days: int = Field(
         default=90,
         description=(

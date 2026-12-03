@@ -39,6 +39,18 @@ HISTORY_SELECT = ",".join(
 )
 
 
+TRENDING_SELECT = ",".join(
+    [
+        "normalized_ioc",
+        "ioc_type",
+        "risk_score",
+        "severity",
+        "created_at",
+        "result_json",
+    ]
+)
+
+
 class SupabaseStore:
     def __init__(
         self,
@@ -150,6 +162,27 @@ class SupabaseStore:
             return flat
 
         return [_flatten(row) for row in rows]
+
+    def recent_investigations(
+        self, user: CurrentUser, since_iso: str, limit: int = 2000
+    ) -> list[dict[str, Any]]:
+        """Windowed investigation rows for trend aggregation (PostgREST).
+
+        Mirrors :meth:`SqliteStore.recent_investigations`; ``result_json``
+        arrives decoded (jsonb) instead of as a string — both shapes are
+        accepted by :func:`app.services.trending.build_trending`.
+        """
+        params: dict[str, str] = {
+            "select": TRENDING_SELECT,
+            "org_id": f"eq.{user.org_id}",
+            "user_id": f"eq.{user.user_id}",
+            "created_at": f"gte.{since_iso}",
+            "order": "created_at.desc",
+            "limit": str(limit),
+        }
+        response = self._client.get("/investigations", params=params)
+        response.raise_for_status()
+        return response.json()
 
     def stats(self, user: CurrentUser, days: int = 14) -> dict[str, Any]:
         """Aggregate metrics over the user's investigations.

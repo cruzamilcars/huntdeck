@@ -96,6 +96,45 @@ export async function fetchInvestigationStats(
   return stats as InvestigationStats;
 }
 
+export interface TrendItem {
+  ioc: string;
+  ioc_type: string;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  latest_severity: string;
+  latest_score: number | null;
+  escalated: boolean;
+  stale: boolean;
+  revalidate_hint: string | null;
+}
+
+export interface TrendingResponse {
+  window_days: number;
+  generated_at: string;
+  total_in_window: number;
+  freshness_ttl_hours: number;
+  trends: TrendItem[];
+  rising_techniques: Array<{ id: string; name: string; count: number }>;
+  severity_momentum: {
+    recent_high_critical: number;
+    previous_high_critical: number;
+    delta: number;
+  };
+}
+
+export async function fetchTrending(
+  session: SessionContext | null = null,
+  days = 7,
+  limit = 10
+): Promise<TrendingResponse> {
+  const payload = await apiGet(
+    `/api/v1/investigations/trending?days=${days}&limit=${limit}`,
+    session
+  );
+  return payload as TrendingResponse;
+}
+
 export async function fetchSystemProviders(
   session: SessionContext | null = null
 ): Promise<ProviderStatus[]> {

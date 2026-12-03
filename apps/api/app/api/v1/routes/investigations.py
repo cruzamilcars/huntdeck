@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -24,6 +24,12 @@ from app.schemas.investigation import (
     InvestigationResponse,
 )
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
+from app.services.trending import (
+    MAX_TREND_LIMIT,
+    MAX_WINDOW_DAYS,
+    RECENT_ROWS_CAP,
+    build_trending,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +56,37 @@ async def investigation_stats(
     days: int = Query(default=14, ge=1, le=90),
 ) -> dict:
     return store.stats(user, days)
+
+
+@router.get("/trending", response_model=dict)
+async def trending_threats(
+    user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    store=Depends(get_quota_store),
+    days: int = Query(default=7, ge=1, le=MAX_WINDOW_DAYS),
+    limit: int = Query(default=10, ge=1, le=MAX_TREND_LIMIT),
+) -> dict:
+    """Threat trends over the caller's investigation history + freshness flags.
+
+    Ranks the most-investigated IOCs in the last ``days`` days, surfaces the
+    rising MITRE ATT&CK techniques behind them and the high/critical severity
+    momentum (recent half of the window vs the previous half) — the
+    market-style "what is hot" view every TIP ships.
+
+    Anti-obsolescence is built in: each item carries ``last_seen`` and a
+    ``stale`` flag computed against ``TRENDING_FRESHNESS_TTL_HOURS``
+    (default 72h). Stale items include a ``revalidate_hint`` — the verdict
+    must be re-investigated before it drives a block/allow decision.
+    Read-only: never consumes quota.
+    """
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows = store.recent_investigations(user, since, RECENT_ROWS_CAP)
+    return build_trending(
+        rows,
+        days=days,
+        limit=limit,
+        ttl_hours=settings.trending_freshness_ttl_hours,
+    )
 
 
 @router.get("/export")

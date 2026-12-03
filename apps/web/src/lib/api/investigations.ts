@@ -135,6 +135,43 @@ export async function fetchTrending(
   return payload as TrendingResponse;
 }
 
+export interface TimelinePoint {
+  created_at: string;
+  risk_score: number | null;
+  severity: string;
+}
+
+export interface TimelineResponse {
+  ioc: string;
+  ioc_type: string;
+  generated_at: string;
+  investigations: number;
+  first_seen: string | null;
+  last_seen: string | null;
+  freshness_ttl_hours: number;
+  stale: boolean;
+  revalidate_hint: string | null;
+  first_severity: string | null;
+  latest_severity: string | null;
+  first_score: number | null;
+  latest_score: number | null;
+  score_delta: number | null;
+  drift: "escalated" | "de-escalated" | "stable";
+  points: TimelinePoint[];
+}
+
+export async function fetchTimeline(
+  ioc: string,
+  session: SessionContext | null = null,
+  limit = 20
+): Promise<TimelineResponse> {
+  const payload = await apiGet(
+    `/api/v1/investigations/timeline?ioc=${encodeURIComponent(ioc)}&limit=${limit}`,
+    session
+  );
+  return payload as TimelineResponse;
+}
+
 export async function fetchSystemProviders(
   session: SessionContext | null = null
 ): Promise<ProviderStatus[]> {

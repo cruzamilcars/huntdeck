@@ -24,6 +24,11 @@ from app.schemas.investigation import (
     InvestigationResponse,
 )
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
+from app.services.timeline import (
+    DEFAULT_TIMELINE_LIMIT,
+    MAX_TIMELINE_LIMIT,
+    build_timeline,
+)
 from app.services.trending import (
     MAX_TREND_LIMIT,
     MAX_WINDOW_DAYS,
@@ -84,6 +89,44 @@ async def trending_threats(
     return build_trending(
         rows,
         days=days,
+        limit=limit,
+        ttl_hours=settings.trending_freshness_ttl_hours,
+    )
+
+
+@router.get("/timeline", response_model=dict)
+async def ioc_timeline(
+    ioc: str = Query(min_length=1, max_length=4096),
+    user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    store=Depends(get_quota_store),
+    limit: int = Query(default=DEFAULT_TIMELINE_LIMIT, ge=1, le=MAX_TIMELINE_LIMIT),
+) -> dict:
+    """Per-IOC verdict timeline with severity drift + freshness flags.
+
+    Chronological verdict history (oldest-first points) for one normalized
+    IOC — the market-style "how has this verdict moved" view (MISP
+    sightings / OTX pulses direction). ``drift`` reports
+    escalated / de-escalated / stable between the first and latest verdict
+    and ``score_delta`` quantifies the move.
+
+    Anti-obsolescence is built in: ``stale`` is computed against
+    ``TRENDING_FRESHNESS_TTL_HOURS`` (default 72h, shared with
+    ``GET /investigations/trending``) and stale timelines carry a
+    ``revalidate_hint`` — the verdict must be re-investigated before it
+    drives a block/allow decision. Read-only: never consumes quota.
+    """
+    parsed = parse_ioc(ioc)
+    if parsed.type == IocType.UNKNOWN:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unsupported or malformed IOC.",
+        )
+    rows = store.history_for_ioc(user, parsed.normalized, limit)
+    return build_timeline(
+        parsed.normalized,
+        str(parsed.type),
+        rows,
         limit=limit,
         ttl_hours=settings.trending_freshness_ttl_hours,
     )

@@ -186,6 +186,17 @@ aislamiento por item (un IOC fallido nunca tumba el lote). Cada éxito se
 persiste best-effort como el endpoint simple, así el bulk también alimenta
 history/stats.
 
+## Verdict timeline (drift)
+
+`GET /api/v1/investigations/timeline?ioc=…&limit=20` devuelve el historial
+cronológico de veredictos de un IOC normalizado (puntos oldest-first con
+score/severidad/fecha) más el resumen de deriva: `drift`
+(escalated / de-escalated / stable entre el primer y el último veredicto),
+`score_delta` y la misma señal anti-obsolescencia del endpoint de trends
+(`stale` + `revalidate_hint` contra `TRENDING_FRESHNESS_TTL_HOURS`). El panel
+de trends lo expone expandible por IOC. Malformados = 422 sin consumir cuota;
+solo lectura, nunca consume cuota.
+
 ## Watchlist con auto-recheck
 
 `GET /api/v1/watchlist` refresca perezosamente los items obsoletos: los nunca

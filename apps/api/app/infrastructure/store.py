@@ -204,6 +204,23 @@ class SqliteStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def history_for_ioc(
+        self,
+        user: CurrentUser,
+        normalized_ioc: str,
+        limit: int = 20,
+    ) -> list[dict]:
+        """Newest-first verdict rows for one normalized IOC (timeline view)."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT normalized_ioc, ioc_type, risk_score, severity, created_at "
+                "FROM investigations "
+                "WHERE org_id = ? AND user_id = ? AND normalized_ioc = ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (user.org_id, user.user_id, normalized_ioc, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def stats(self, user: CurrentUser, days: int = 14) -> dict:
         with self._lock:
             total = self._connection.execute(

@@ -7,6 +7,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ExportControls } from "@/components/export/export-controls";
 import { ResultsGrid } from "@/components/results/results-grid";
 import { Shell } from "@/components/layout/shell";
+import { BulkPanel } from "@/components/search/bulk-panel";
 import { WatchlistPanel } from "@/components/watchlist/watchlist-panel";
 import {
   fetchInvestigationHistory,
@@ -178,6 +179,8 @@ export function InvestigationConsole() {
           </div>
         </div>
       )}
+
+      <BulkPanel session={session} onPivot={handlePivot} />
 
       {result ? (
         <div className="fixed bottom-4 right-4 hidden border border-[var(--line)] bg-black px-3 py-2 text-xs uppercase text-[var(--muted)] md:block">

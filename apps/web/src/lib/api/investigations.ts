@@ -34,6 +34,91 @@ export async function investigateIoc(
   return response.json();
 }
 
+/** Max IOCs per bulk round-trip (mirrors the backend ``MAX_BULK_IOCS``). */
+export const MAX_BULK_IOCS = 25;
+
+export interface BulkItemErrorItem {
+  ioc: string;
+  status: number;
+  detail: string;
+}
+
+export interface BulkSummary {
+  requested: number;
+  unique: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface BulkResponse {
+  results: InvestigationResponse[];
+  errors: BulkItemErrorItem[];
+  summary: BulkSummary;
+}
+
+/**
+ * Splits raw pasted text (one IOC per line, or comma/semicolon/tab
+ * separated) into a deduplicated list ready for the bulk endpoint.
+ * Dedup is case-insensitive (domains/hashes differ only in case), keeping
+ * the first-seen original casing; the backend dedups exactly, so this
+ * strictly reduces quota burn without changing semantics. Entries beyond
+ * ``MAX_BULK_IOCS`` are reported as truncated, never silently dropped.
+ */
+export function parseBulkInput(
+  text: string,
+  max: number = MAX_BULK_IOCS
+): { iocs: string[]; total: number; truncated: boolean } {
+  const seen = new Set<string>();
+  const iocs: string[] = [];
+  let total = 0;
+  let unique = 0;
+  for (const raw of text.split(/[\n,;\t]+/)) {
+    const value = raw.trim();
+    if (!value) {
+      continue;
+    }
+    total += 1;
+    const key = value.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    unique += 1;
+    if (iocs.length < max) {
+      iocs.push(value);
+    }
+  }
+  return { iocs, total, truncated: unique > max };
+}
+
+export async function investigateBulk(
+  iocs: string[],
+  session: SessionContext | null = null
+): Promise<BulkResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (session?.accessToken) {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  }
+  if (session?.orgId) {
+    headers["X-Org-Id"] = session.orgId;
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/v1/investigations/bulk`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ iocs }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.detail ?? "Bulk investigation failed.");
+  }
+
+  return response.json();
+}
+
 export interface InvestigationHistoryRow {
   raw_ioc: string;
   normalized_ioc: string;

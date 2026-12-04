@@ -37,7 +37,7 @@ async def list_watchlist(
     ttl = settings.watchlist_recheck_ttl_hours if recheck_ttl_hours is None else recheck_ttl_hours
     budget = settings.watchlist_recheck_max if recheck_max is None else recheck_max
     if budget == 0:
-        return items
+        return _with_change_flags(items)
 
     cutoff = datetime.now(UTC) - timedelta(hours=ttl)
     stale = [item for item in items if _checked_before(item.get("last_checked_at"), cutoff)]
@@ -61,8 +61,8 @@ async def list_watchlist(
             logger.exception("Auto-recheck failed for %s", item["normalized_ioc"])
 
     if refreshed:
-        return store.list_watch_items(user)
-    return items
+        return _with_change_flags(store.list_watch_items(user))
+    return _with_change_flags(items)
 
 
 def _checked_before(last_checked_at: str | None, cutoff: datetime) -> bool:
@@ -75,6 +75,21 @@ def _checked_before(last_checked_at: str | None, cutoff: datetime) -> bool:
     if checked_at.tzinfo is None:
         checked_at = checked_at.replace(tzinfo=UTC)
     return checked_at < cutoff
+
+
+def _with_change_flags(items: list[dict]) -> list[dict]:
+    """Normalize the verdict-drift fields across stores.
+
+    SQLite always returns previous_severity/previous_score/changed_at;
+    Supabase only after migration 010 is applied - a missing column yields
+    no key, and the ``changed`` flag must exist either way.
+    """
+    for item in items:
+        item.setdefault("previous_severity", None)
+        item.setdefault("previous_score", None)
+        item.setdefault("changed_at", None)
+        item["changed"] = bool(item.get("changed_at"))
+    return items
 
 
 @router.post("", response_model=dict, status_code=status.HTTP_201_CREATED)

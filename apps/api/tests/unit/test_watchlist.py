@@ -65,6 +65,62 @@ def test_watchlist_add_is_idempotent(tmp_path) -> None:
     assert len(store.list_watch_items(user)) == 1
 
 
+def test_watchlist_drift_flags_changed_verdict(tmp_path) -> None:
+    """Verdict drift: the SOC sees 'this watched domain turned' without
+    opening each item. First check is never 'changed'; a stable re-check
+    clears the flag."""
+    from app.infrastructure.store import SqliteStore
+
+    store = SqliteStore(str(tmp_path / "watch.db"))
+    user = CurrentUser(user_id="u1", org_id="o1")
+    store.add_watch_item(user, parse_ioc("evil.example"))
+
+    items = store.list_watch_items(user)
+    assert items[0]["last_severity"] is None
+    assert items[0]["changed_at"] is None
+
+    # First-ever check: nothing to compare against -> no drift.
+    store.touch_watch_item(user, "evil.example", 12, "low")
+    items = store.list_watch_items(user)
+    assert items[0]["changed_at"] is None
+    assert items[0]["previous_severity"] is None
+
+    # Severity moved: flag with the previous verdict.
+    store.touch_watch_item(user, "evil.example", 88, "critical")
+    items = store.list_watch_items(user)
+    assert items[0]["changed_at"] is not None
+    assert items[0]["previous_severity"] == "low"
+    assert items[0]["previous_score"] == 12
+    assert items[0]["last_severity"] == "critical"
+
+    # Score-only movement within the same severity is still drift.
+    store.touch_watch_item(user, "evil.example", 91, "critical")
+    items = store.list_watch_items(user)
+    assert items[0]["changed_at"] is not None
+    assert items[0]["previous_severity"] == "critical"
+    assert items[0]["previous_score"] == 88
+
+    # Stable re-check clears the badge.
+    store.touch_watch_item(user, "evil.example", 91, "critical")
+    items = store.list_watch_items(user)
+    assert items[0]["changed_at"] is None
+    assert items[0]["previous_severity"] is None
+    assert items[0]["previous_score"] is None
+
+
+def test_watchlist_api_change_flag(hermetic_orchestrator) -> None:
+    """The list endpoint exposes a normalized ``changed`` boolean across
+    stores (Supabase may not have migration 010 applied yet)."""
+    client = TestClient(app)
+    post = client.post("/api/v1/watchlist", json={"ioc": "9.9.9.9", "note": "drift"})
+    assert post.status_code == 201
+    items = client.get("/api/v1/watchlist", params={"recheck_max": 0}).json()
+    target = next(item for item in items if item["normalized_ioc"] == "9.9.9.9")
+    assert target["changed"] is False
+    assert target["previous_severity"] is None
+    assert "changed_at" in target
+
+
 def test_watchlist_api_crud(hermetic_orchestrator) -> None:
     client = TestClient(app)
     for item in client.get("/api/v1/watchlist").json():

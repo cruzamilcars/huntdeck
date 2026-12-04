@@ -274,6 +274,11 @@ export interface WatchItem {
   last_checked_at: string | null;
   last_risk_score: number | null;
   last_severity: string | null;
+  /** Verdict drift: set when the last re-check moved severity or score. */
+  changed?: boolean;
+  previous_severity?: string | null;
+  previous_score?: number | null;
+  changed_at?: string | null;
 }
 
 async function apiRequest(

@@ -47,7 +47,10 @@ CREATE TABLE IF NOT EXISTS watchlist (
   created_at TEXT NOT NULL,
   last_checked_at TEXT,
   last_risk_score INTEGER,
-  last_severity TEXT
+  last_severity TEXT,
+  previous_severity TEXT,
+  previous_score INTEGER,
+  changed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS watchlist_scope
@@ -85,8 +88,27 @@ class SqliteStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(SCHEMA)
+            self._ensure_watchlist_drift_columns(connection)
         self._connection = self._connect(check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+
+    @staticmethod
+    def _ensure_watchlist_drift_columns(connection: sqlite3.Connection) -> None:
+        """Idempotent migration for DBs created before verdict-drift tracking.
+
+        ``CREATE TABLE IF NOT EXISTS`` only covers fresh databases; existing
+        files (dev ``data/huntdeck.db`` included) need the three columns
+        added in place. PRAGMA-first so the ALTER never runs twice.
+        """
+        existing = {row[1] for row in connection.execute("PRAGMA table_info(watchlist)")}
+        for column, ddl in (
+            ("previous_severity", "ALTER TABLE watchlist ADD COLUMN previous_severity TEXT"),
+            ("previous_score", "ALTER TABLE watchlist ADD COLUMN previous_score INTEGER"),
+            ("changed_at", "ALTER TABLE watchlist ADD COLUMN changed_at TEXT"),
+        ):
+            if column not in existing:
+                connection.execute(ddl)
+        connection.commit()
 
     def _connect(self, *, check_same_thread: bool = True) -> sqlite3.Connection:
         return sqlite3.connect(self._db_path, check_same_thread=check_same_thread)
@@ -348,7 +370,8 @@ class SqliteStore:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT id, raw_ioc, normalized_ioc, ioc_type, note, created_at, "
-                "       last_checked_at, last_risk_score, last_severity "
+                "       last_checked_at, last_risk_score, last_severity, "
+                "       previous_severity, previous_score, changed_at "
                 "FROM watchlist "
                 "WHERE org_id = ? AND user_id = ? "
                 "ORDER BY created_at DESC",
@@ -372,19 +395,60 @@ class SqliteStore:
         risk_score: int | None,
         severity: str | None,
     ) -> None:
+        """Record a re-check and flag verdict drift.
+
+        An item is ``changed`` when a PREVIOUS check existed and either the
+        severity moved or the risk score moved - the SOC signal that watched
+        infrastructure turned (e.g. domain started resolving to a sinkhole,
+        or reputation dropped). The first-ever check is never ``changed``;
+        a stable re-check clears the flag so the badge reads
+        "changed at the last re-check".
+        """
         with self._lock:
-            self._connection.execute(
-                "UPDATE watchlist SET last_checked_at = ?, last_risk_score = ?, last_severity = ? "
+            row = self._connection.execute(
+                "SELECT last_risk_score, last_severity FROM watchlist "
                 "WHERE normalized_ioc = ? AND org_id = ? AND user_id = ?",
-                (
-                    datetime.now(UTC).isoformat(),
-                    risk_score,
-                    severity,
-                    normalized_ioc,
-                    user.org_id,
-                    user.user_id,
-                ),
+                (normalized_ioc, user.org_id, user.user_id),
+            ).fetchone()
+            previous = dict(row) if row is not None else {}
+            old_score = previous.get("last_risk_score")
+            old_severity = previous.get("last_severity")
+            changed = old_severity is not None and (
+                severity != old_severity or risk_score != old_score
             )
+            if changed:
+                self._connection.execute(
+                    "UPDATE watchlist SET last_checked_at = ?, last_risk_score = ?, "
+                    "last_severity = ?, previous_severity = ?, previous_score = ?, "
+                    "changed_at = ? "
+                    "WHERE normalized_ioc = ? AND org_id = ? AND user_id = ?",
+                    (
+                        datetime.now(UTC).isoformat(),
+                        risk_score,
+                        severity,
+                        old_severity,
+                        old_score,
+                        datetime.now(UTC).isoformat(),
+                        normalized_ioc,
+                        user.org_id,
+                        user.user_id,
+                    ),
+                )
+            else:
+                self._connection.execute(
+                    "UPDATE watchlist SET last_checked_at = ?, last_risk_score = ?, "
+                    "last_severity = ?, previous_severity = NULL, previous_score = NULL, "
+                    "changed_at = NULL "
+                    "WHERE normalized_ioc = ? AND org_id = ? AND user_id = ?",
+                    (
+                        datetime.now(UTC).isoformat(),
+                        risk_score,
+                        severity,
+                        normalized_ioc,
+                        user.org_id,
+                        user.user_id,
+                    ),
+                )
             self._connection.commit()
 
     # --- service API keys ----------------------------------------------------

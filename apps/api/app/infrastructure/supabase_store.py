@@ -326,6 +326,42 @@ class SupabaseStore:
     ) -> None:
         from datetime import UTC, datetime
 
+        # Verdict-drift tracking: read the previous check, flag the change
+        # (same semantics as SqliteStore.touch_watch_item).
+        current = self._client.get(
+            "/watchlist",
+            params={
+                "normalized_ioc": f"eq.{normalized_ioc}",
+                "org_id": f"eq.{user.org_id}",
+                "user_id": f"eq.{user.user_id}",
+                "select": "last_risk_score,last_severity",
+            },
+        )
+        current.raise_for_status()
+        rows = current.json()
+        old_score = rows[0].get("last_risk_score") if rows else None
+        old_severity = rows[0].get("last_severity") if rows else None
+        changed = old_severity is not None and (
+            severity != old_severity or risk_score != old_score
+        )
+        now = datetime.now(UTC).isoformat()
+        payload: dict[str, str | int | None] = {
+            "last_checked_at": now,
+            "last_risk_score": risk_score,
+            "last_severity": severity,
+        }
+        if changed:
+            payload.update(
+                {
+                    "previous_severity": old_severity,
+                    "previous_score": old_score,
+                    "changed_at": now,
+                }
+            )
+        else:
+            payload.update(
+                {"previous_severity": None, "previous_score": None, "changed_at": None}
+            )
         response = self._client.patch(
             "/watchlist",
             params={
@@ -333,11 +369,7 @@ class SupabaseStore:
                 "org_id": f"eq.{user.org_id}",
                 "user_id": f"eq.{user.user_id}",
             },
-            json={
-                "last_checked_at": datetime.now(UTC).isoformat(),
-                "last_risk_score": risk_score,
-                "last_severity": severity,
-            },
+            json=payload,
         )
         response.raise_for_status()
 

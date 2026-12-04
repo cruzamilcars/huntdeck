@@ -74,18 +74,24 @@ export const WatchlistPanel = memo(function WatchlistPanel({
     try {
       const result = await recheckWatchItem(item.normalized_ioc, session);
       onRecheckResult(result);
-      setItems((prev) =>
-        prev.map((row) =>
-          row.normalized_ioc === item.normalized_ioc
-            ? {
-                ...row,
-                last_checked_at: new Date().toISOString(),
-                last_risk_score: result.risk.score,
-                last_severity: result.risk.severity,
-              }
-            : row
-        )
-      );
+      // Pull the authoritative row: the backend computed the verdict-drift
+      // flag (changed / previous_severity) server-side.
+      try {
+        setItems(await fetchWatchlist(session));
+      } catch {
+        setItems((prev) =>
+          prev.map((row) =>
+            row.normalized_ioc === item.normalized_ioc
+              ? {
+                  ...row,
+                  last_checked_at: new Date().toISOString(),
+                  last_risk_score: result.risk.score,
+                  last_severity: result.risk.severity,
+                }
+              : row
+          )
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Recheck failed.");
     } finally {
@@ -142,7 +148,20 @@ export const WatchlistPanel = memo(function WatchlistPanel({
           {items.map((item) => (
             <li key={String(item.id)} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
               <div className="min-w-0 flex-1">
-                <p className="truncate font-bold uppercase">{item.raw_ioc}</p>
+                <p className="truncate font-bold uppercase">
+                  {item.raw_ioc}
+                  {item.changed ? (
+                    <span
+                      className="ml-2 border border-[var(--danger)] px-1 py-0.5 text-[10px] font-black text-[var(--danger)]"
+                      title={`Previous verdict: ${item.previous_severity ?? "-"} / ${item.previous_score ?? "-"}`}
+                    >
+                      CHANGED
+                      {item.previous_severity
+                        ? ` ${item.previous_severity}→${item.last_severity}`
+                        : ""}
+                    </span>
+                  ) : null}
+                </p>
                 <p className="text-xs uppercase text-[var(--muted)]">
                   {item.ioc_type}
                   {item.last_severity

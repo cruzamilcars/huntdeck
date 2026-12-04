@@ -341,9 +341,7 @@ class SupabaseStore:
         rows = current.json()
         old_score = rows[0].get("last_risk_score") if rows else None
         old_severity = rows[0].get("last_severity") if rows else None
-        changed = old_severity is not None and (
-            severity != old_severity or risk_score != old_score
-        )
+        changed = old_severity is not None and (severity != old_severity or risk_score != old_score)
         now = datetime.now(UTC).isoformat()
         payload: dict[str, str | int | None] = {
             "last_checked_at": now,
@@ -359,9 +357,7 @@ class SupabaseStore:
                 }
             )
         else:
-            payload.update(
-                {"previous_severity": None, "previous_score": None, "changed_at": None}
-            )
+            payload.update({"previous_severity": None, "previous_score": None, "changed_at": None})
         response = self._client.patch(
             "/watchlist",
             params={

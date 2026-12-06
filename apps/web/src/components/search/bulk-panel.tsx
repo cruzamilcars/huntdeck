@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Layers, Loader2 } from "lucide-react";
+import { AlertTriangle, Download, Layers, Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import {
@@ -9,6 +9,7 @@ import {
   parseBulkInput,
   type BulkResponse,
 } from "@/lib/api/investigations";
+import { exportBulkCsv } from "@/lib/api/exports";
 import { getSessionContext, type SessionContext } from "@/lib/api/session";
 
 const SEVERITY_COLORS: Record<string, string> = {
@@ -102,10 +103,20 @@ export function BulkPanel({
 
       {bulk ? (
         <div className="mt-4" data-testid="bulk-results">
-          <p className="mb-2 text-xs uppercase text-[var(--muted)]">
-            {bulk.summary.succeeded} ok / {bulk.summary.failed} failed ({bulk.summary.unique}{" "}
-            unique of {bulk.summary.requested})
-          </p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs uppercase text-[var(--muted)]">
+              {bulk.summary.succeeded} ok / {bulk.summary.failed} failed ({bulk.summary.unique}{" "}
+              unique of {bulk.summary.requested})
+            </p>
+            <button
+              type="button"
+              onClick={() => exportBulkCsv(bulk)}
+              className="flex items-center gap-2 border border-[var(--line)] px-2 py-1 text-xs font-black uppercase text-[var(--warning)] hover:bg-[var(--panel-2)]"
+            >
+              <Download size={12} />
+              Export CSV
+            </button>
+          </div>
           <div className="divide-y divide-[var(--muted-line)] border border-[var(--line)]">
             {bulk.results.map((result) => (
               <button

@@ -1,4 +1,5 @@
 import type { InvestigationResponse } from "@/lib/api/types";
+import type { BulkResponse } from "@/lib/api/investigations";
 import type { SessionContext } from "@/lib/api/session";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
@@ -102,6 +103,61 @@ export async function exportInvestigationPdf(result: InvestigationResponse): Pro
 
 function escapeCsv(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Export a bulk triage run to CSV, one row per IOC (ok results AND errors),
+ * ready to paste into a ticket or a SIEM import. Pure formatting is in
+ * ``bulkTriageRows`` so the panel can render a preview and the tests can
+ * assert the exact CSV without touching the DOM.
+ */
+export function bulkTriageRows(bulk: BulkResponse): string[][] {
+  const rows = [
+    [
+      "ioc",
+      "ioc_type",
+      "risk_score",
+      "severity",
+      "sources",
+      "mitre",
+      "used_byok",
+      "status",
+      "detail",
+    ],
+  ];
+  for (const result of bulk.results) {
+    rows.push([
+      result.ioc.normalized,
+      result.ioc.type,
+      String(result.risk.score),
+      result.risk.severity,
+      result.sources.join(";"),
+      result.mappings.mitre_attack.map((item) => item.id).join(";"),
+      String(result.used_byok),
+      "ok",
+      "",
+    ]);
+  }
+  for (const error of bulk.errors) {
+    rows.push([
+      error.ioc,
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      String(error.status),
+      error.detail,
+    ]);
+  }
+  return rows;
+}
+
+export function exportBulkCsv(bulk: BulkResponse): void {
+  const csv = bulkTriageRows(bulk).map((row) => row.map(escapeCsv).join(",")).join("\n");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  downloadBlob(csv, `huntdeck-bulk-triage-${stamp}.csv`, "text/csv;charset=utf-8");
 }
 
 function downloadBlob(content: string | Blob, filename: string, type?: string): void {

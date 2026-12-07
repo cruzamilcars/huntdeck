@@ -9,6 +9,11 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import Settings
 
+# Techo del dict de identidades del rate limiter: al alcanzarlo se barren
+# las entradas sin actividad en la ventana actual (amortizado, O(n) cada
+# ~max identidades nuevas).
+_MAX_TRACKED_IDENTITIES = 1024
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
@@ -17,6 +22,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        # HSTS solo cuando la respuesta realmente viaja por TLS (directo o
+        # detrás de un proxy que reenvía el proto): en dev HTTP el header
+        # obligaría al navegador a exigir HTTPS para la API local.
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        if proto == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         return response
 
 
@@ -44,6 +55,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         window_start = now - timedelta(minutes=1)
 
         with self._lock:
+            # Los identificadores nunca se borraban: con IPs rotadas (IPv6
+            # da 2^64) el dict crecía sin techo - agotamiento de memoria
+            # sin gastar cuota. Barrido amortizado cuando el dict crece.
+            if len(self._hits) >= _MAX_TRACKED_IDENTITIES:
+                stale = [
+                    key for key, hits in self._hits.items() if not hits or hits[-1] < window_start
+                ]
+                for key in stale:
+                    del self._hits[key]
+
             hits = self._hits[identity]
             while hits and hits[0] < window_start:
                 hits.popleft()

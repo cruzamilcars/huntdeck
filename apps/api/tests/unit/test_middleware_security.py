@@ -1,0 +1,106 @@
+"""Security middleware: response headers (incl. HSTS solo bajo TLS) y el
+techo de memoria del rate limiter (identidades nunca se borraban -> un
+atacante rotando IPs crecía el dict sin límite)."""
+
+from datetime import UTC, datetime, timedelta
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.middleware import (
+    _MAX_TRACKED_IDENTITIES,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
+
+
+def _app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    app = FastAPI()
+    app.add_middleware(RateLimitMiddleware, settings=settings)
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    @app.get("/ping")
+    async def ping() -> dict[str, str]:
+        return {"ok": "1"}
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+def test_security_headers_present() -> None:
+    client = TestClient(_app())
+    response = client.get("/ping")
+    assert response.status_code == 200
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert "geolocation=()" in response.headers["Permissions-Policy"]
+
+
+def test_hsts_only_over_https() -> None:
+    client = TestClient(_app())
+    # HTTP puro (dev local): sin HSTS, para no obligar HTTPS a la API local.
+    plain = client.get("/ping")
+    assert "Strict-Transport-Security" not in plain.headers
+    # Detrás de un proxy TLS: X-Forwarded-Proto https -> HSTS.
+    tls = client.get("/ping", headers={"X-Forwarded-Proto": "https"})
+    assert tls.headers["Strict-Transport-Security"] == ("max-age=63072000; includeSubDomains")
+
+
+def test_rate_limit_exhausts_per_identity() -> None:
+    settings = Settings(rate_limit_per_minute=2)
+    client = TestClient(_app(settings))
+    assert client.get("/ping").status_code == 200
+    assert client.get("/ping").status_code == 200
+    limited = client.get("/ping")
+    assert limited.status_code == 429
+    assert limited.json()["detail"] == "Rate limit exceeded."
+
+
+def test_rate_limit_evicts_stale_identities() -> None:
+    """Un atacante rotando IPs no debe crecer el dict sin techo: al llegar
+    al máximo se barren las identidades sin actividad en la ventana."""
+    mw = RateLimitMiddleware(None, Settings(rate_limit_per_minute=10_000))
+    now = datetime.now(UTC)
+
+    # Rellenar hasta el techo con identidades viejas (fuera de la ventana).
+    stale_time = now - timedelta(minutes=5)
+    for i in range(_MAX_TRACKED_IDENTITIES):
+        mw._hits[f"10.0.0.{i % 256}.{i // 256}"] = [stale_time]
+
+    request = type(
+        "R",
+        (),
+        {
+            "url": type("U", (), {"path": "/ping"})(),
+            "headers": {},
+            "client": type("C", (), {"host": "fresh-ip"})(),
+        },
+    )
+
+    # dispatch es async; correr el barrido directamente (la parte sincrónica
+    # vive en dispatch, así que simulamos una llamada real con asyncio).
+    import asyncio
+
+    async def call_next(_request):
+        from fastapi import Response
+
+        return Response(status_code=200)
+
+    asyncio.run(mw.dispatch(request, call_next))
+
+    # Las identidades rancias fueron barridas; la nueva queda viva.
+    assert len(mw._hits) <= _MAX_TRACKED_IDENTITIES
+    assert "fresh-ip" in mw._hits
+    assert all(key == "fresh-ip" for key in mw._hits)
+
+
+def test_rate_limit_health_exempt() -> None:
+    client = TestClient(_app(Settings(rate_limit_per_minute=1)))
+    for _ in range(10):
+        assert client.get("/health").status_code == 200

@@ -156,6 +156,7 @@ Copy `.env.example` → split the variables into the files each app reads:
 | `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend Supabase client (auth). Optional for local dev. |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Server-side Supabase access. |
 | `SUPABASE_JWT_SECRET` | When set, the API validates bearer JWTs and rejects anonymous requests. |
+| `ALLOW_DEV_AUTH` | Fail-closed guard: without `SUPABASE_JWT_SECRET`, authenticated routes answer `503` unless this is explicitly `1` (local dev only). Prevents a forgotten secret from silently opening the API. |
 | `NEXT_PUBLIC_API_BASE_URL` | Where the frontend calls the API (default `http://localhost:8000`). |
 | `API_CORS_ORIGINS` | Allowed CORS origins, comma-separated. |
 | `DAILY_FREE_QUOTA` | Free investigations per user/org/day (default `10`). |

@@ -28,6 +28,15 @@ class Settings(BaseSettings):
         ),
     )
     supabase_jwt_secret: str | None = None
+    allow_dev_auth: bool = Field(
+        default=False,
+        description=(
+            "Explicit opt-in for unauthenticated dev access when no JWT secret is"
+            " configured. Security default is fail-closed: without SUPABASE_JWT_SECRET"
+            " and without this flag, authenticated routes answer 503 instead of"
+            " silently opening."
+        ),
+    )
     supabase_anon_key: str | None = None
     supabase_secret_key: str | None = None
     supabase_jwks_url: str | None = None

@@ -16,7 +16,9 @@ export default defineConfig({
     {
       command: `${python} -m uvicorn app.main:app --host 127.0.0.1 --port 8000`,
       cwd: "./apps/api",
-      env: { MCP_MOCK_ALL: "1" },
+      // E2E es entorno de prueba: opt-in explicito al dev auth (el default
+      // de la API es fail-closed sin SUPABASE_JWT_SECRET).
+      env: { MCP_MOCK_ALL: "1", ALLOW_DEV_AUTH: "1" },
       url: "http://127.0.0.1:8000/api/v1/system/providers",
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

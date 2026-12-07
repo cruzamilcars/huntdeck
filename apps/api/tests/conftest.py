@@ -1,7 +1,13 @@
+import os
+
 import pytest
 import httpx
 
-from app.core.config import get_settings
+# Test suite runs without a JWT secret: opt in to dev auth BEFORE the app is
+# imported (get_settings is lru_cached). Production default stays fail-closed.
+os.environ.setdefault("ALLOW_DEV_AUTH", "1")
+
+from app.core.config import get_settings  # noqa: E402
 
 
 def _supabase_dev_org_reset():

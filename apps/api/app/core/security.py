@@ -64,6 +64,17 @@ async def get_current_user(
         )
 
     if not settings.supabase_jwt_secret:
+        # Fail-closed: a deployment that forgot SUPABASE_JWT_SECRET must not
+        # silently open every route to anonymous traffic (the previous
+        # behavior). Local dev opts in explicitly with ALLOW_DEV_AUTH=1.
+        if not settings.allow_dev_auth:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Authentication not configured: set SUPABASE_JWT_SECRET, or"
+                    " ALLOW_DEV_AUTH=1 explicitly for local development."
+                ),
+            )
         return CurrentUser(
             user_id=_default_dev_user_id(),
             org_id=org_id,

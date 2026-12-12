@@ -23,6 +23,64 @@ def test_api_key_crud_and_verification(tmp_path) -> None:
     assert store.revoke_api_key(key_id) is False
 
 
+def test_api_key_org_binding_beats_header(tmp_path, monkeypatch) -> None:
+    """CWE-639: una llave de la org A + header X-Org-Id de la org B NO debe
+    leer la org B. El org efectivo siempre es el binding de la llave."""
+    from fastapi.testclient import TestClient
+
+    from app.core.security import CurrentUser
+    from app.domain.quota import service as quota_service
+    from app.domain.quota.service import get_quota_store as _original
+    from app.infrastructure.store import SqliteStore
+
+    store = SqliteStore(str(tmp_path / "keys-org.db"))
+    store.create_api_key("ci-bot", "org-a", hash_api_key("hd_key-a"))
+
+    # Filas en dos orgs bajo la identidad de servicio que usara la llave
+    # (el listado filtra por org AND user_id): con el codigo buggy, el
+    # header escondido hacia ver la fila de la org victima.
+    user_a = CurrentUser(user_id="svc-api-key", org_id="org-a")
+    user_victim = CurrentUser(user_id="svc-api-key", org_id="org-victim")
+    store.save_investigation(user_a, _response_for_org("1.1.1.1"))
+    store.save_investigation(user_victim, _response_for_org("2.2.2.2"))
+
+    # Cubrir ambas vias de acceso al store: el import tardio de security.py
+    # (attr del modulo) y la Depends de las rutas (objeto original).
+    monkeypatch.setattr(quota_service, "get_quota_store", lambda: store)
+    monkeypatch.setattr(quota_service, "_quota_service", object())
+    monkeypatch.setattr(quota_service, "_quota_store", store)
+    __import__("app.main", fromlist=["app"]).app.dependency_overrides[_original] = lambda: store
+
+    try:
+        client = TestClient(__import__("app.main", fromlist=["app"]).app)
+        response = client.get(
+            "/api/v1/investigations/history",
+            headers={"X-API-Key": "hd_key-a", "X-Org-Id": "org-victim"},
+        )
+        assert response.status_code == 200
+        rows = response.json()
+        assert rows, "debe ver sus propias filas"
+        # Solo datos de la org ligada a la llave, nunca los de la org victima.
+        assert all(row["normalized_ioc"] == "1.1.1.1" for row in rows)
+    finally:
+        __import__("app.main", fromlist=["app"]).app.dependency_overrides.pop(_original, None)
+
+
+def _response_for_org(ioc: str):
+    from app.schemas.investigation import InvestigationResponse, RiskSummary
+
+    return InvestigationResponse(
+        ioc={"raw": ioc, "normalized": ioc, "type": "ipv4"},
+        risk=RiskSummary(score=10, severity="low"),
+        modules={},
+        mappings={},
+        sources=["mock"],
+        mcp_servers_queried=["mock"],
+        used_byok=False,
+        quota={"reason": "platform_quota"},
+    )
+
+
 def test_api_key_grant_http_access(tmp_path, monkeypatch) -> None:
     from app.domain.quota import service as quota_service
     from app.infrastructure.store import SqliteStore

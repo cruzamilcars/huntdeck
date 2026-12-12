@@ -26,11 +26,13 @@ def hash_api_key(key: str) -> str:
 
 def _resolve_api_key_user(
     api_key: str,
-    org_id: str,
 ) -> CurrentUser | None:
     """Resolve a service API key (X-API-Key / Bearer) to a user, or None.
 
     Uses the local store so service tokens work without Supabase.
+    The org ALWAYS comes from the key's binding, never from the
+    ``X-Org-Id`` header: otherwise a valid key of org A could read org B
+    by sending the header (horizontal escalation, CWE-639).
     """
     from app.domain.quota.service import get_quota_store
 
@@ -40,7 +42,7 @@ def _resolve_api_key_user(
         return None
     return CurrentUser(
         user_id="svc-api-key",
-        org_id=org_id if org_id != "dev-org" else bound_org,
+        org_id=bound_org,
         email="svc@api",
         roles=("service",),
     )
@@ -55,7 +57,7 @@ async def get_current_user(
     org_id = _normalize_org_id(x_org_id)
 
     if x_api_key:
-        user = _resolve_api_key_user(x_api_key, org_id)
+        user = _resolve_api_key_user(x_api_key)
         if user is not None:
             return user
         raise HTTPException(

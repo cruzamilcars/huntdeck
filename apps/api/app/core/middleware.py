@@ -69,14 +69,29 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             while hits and hits[0] < window_start:
                 hits.popleft()
             if len(hits) >= limit:
-                return Response(
+                # Retry-After: segundos hasta que el hit mas viejo salga de
+                # la ventana. Sin el, los clientes reintentan a ciegas y
+                # queman la ventana entera en un loop de 429.
+                retry_after = max(1, int((hits[0] + timedelta(minutes=1) - now).total_seconds()))
+                response = Response(
                     content='{"detail":"Rate limit exceeded."}',
                     media_type="application/json",
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
+                response.headers["Retry-After"] = str(retry_after)
+                self._set_limit_headers(response, limit, 0)
+                return response
             hits.append(now)
+            remaining = max(0, limit - len(hits))
 
-        return await call_next(request)
+        response = await call_next(request)
+        self._set_limit_headers(response, limit, remaining)
+        return response
+
+    @staticmethod
+    def _set_limit_headers(response: Response, limit: int, remaining: int) -> None:
+        response.headers["X-RateLimit-Limit"] = str(limit)
+        response.headers["X-RateLimit-Remaining"] = str(remaining)
 
     def _identity_and_limit(self, request: Request) -> tuple[str, int]:
         api_key = request.headers.get("x-api-key")

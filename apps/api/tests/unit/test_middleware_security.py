@@ -62,6 +62,26 @@ def test_rate_limit_exhausts_per_identity() -> None:
     assert limited.json()["detail"] == "Rate limit exceeded."
 
 
+def test_rate_limit_headers_on_success_and_429() -> None:
+    settings = Settings(rate_limit_per_minute=3)
+    client = TestClient(_app(settings))
+
+    first = client.get("/ping")
+    assert first.headers["X-RateLimit-Limit"] == "3"
+    assert first.headers["X-RateLimit-Remaining"] == "2"
+
+    second = client.get("/ping")
+    assert second.headers["X-RateLimit-Remaining"] == "1"
+
+    assert client.get("/ping").status_code == 200
+    limited = client.get("/ping")
+    assert limited.status_code == 429
+    assert limited.headers["X-RateLimit-Limit"] == "3"
+    assert limited.headers["X-RateLimit-Remaining"] == "0"
+    retry_after = int(limited.headers["Retry-After"])
+    assert 1 <= retry_after <= 60
+
+
 def test_rate_limit_evicts_stale_identities() -> None:
     """Un atacante rotando IPs no debe crecer el dict sin techo: al llegar
     al máximo se barren las identidades sin actividad en la ventana."""

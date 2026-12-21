@@ -25,6 +25,46 @@ def _hermetic_client() -> TestClient:
     return TestClient(app)
 
 
+def test_export_bulk_stix_merges_and_dedups() -> None:
+    client = _hermetic_client()
+    try:
+        response = client.post(
+            "/api/v1/investigations/export/bulk",
+            json={"iocs": ["8.8.8.8", "8.8.8.8", "example.com", "bogus!!"]},
+        )
+    finally:
+        app.dependency_overrides.pop(get_orchestrator, None)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/stix+json")
+    # 1 malformado (bogus!!) reportado; el duplicado no cuenta como error.
+    assert response.headers["X-HuntDeck-Export-Errors"] == "1"
+    assert response.headers["X-HuntDeck-Export-Succeeded"] == "2"
+
+    bundle = json.loads(response.text)
+    assert bundle["type"] == "bundle"
+    ids = [obj["id"] for obj in bundle["objects"]]
+    assert len(ids) == len(set(ids)), "objetos duplicados en el bundle"
+    identities = [o for o in bundle["objects"] if o["type"] == "identity"]
+    assert len(identities) == 1
+    patterns = {o["pattern"] for o in bundle["objects"] if o["type"] == "indicator"}
+    assert "[ipv4-addr:value='8.8.8.8']" in patterns
+    assert "[domain-name:value='example.com']" in patterns
+
+
+def test_export_bulk_stix_all_invalid_422() -> None:
+    client = _hermetic_client()
+    try:
+        response = client.post(
+            "/api/v1/investigations/export/bulk",
+            json={"iocs": ["bogus!!", ""]},
+        )
+    finally:
+        app.dependency_overrides.pop(get_orchestrator, None)
+    # "" viola min_length del schema (422 de validacion) o todo invalido.
+    assert response.status_code == 422
+
+
 def test_export_stix_returns_valid_bundle() -> None:
     client = _hermetic_client()
     try:

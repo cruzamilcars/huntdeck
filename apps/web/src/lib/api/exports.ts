@@ -154,6 +154,36 @@ export function bulkTriageRows(bulk: BulkResponse): string[][] {
   return rows;
 }
 
+/**
+ * Download one merged STIX 2.1 bundle for a whole triage batch
+ * (``POST /api/v1/investigations/export/bulk``). Server-side per-IOC quota
+ * applies like the single export; per-item failures come back in the
+ * ``X-HuntDeck-Export-Errors`` header count rather than failing the bundle.
+ */
+export async function downloadBulkStixExport(
+  iocs: string[],
+  session: SessionContext | null = null
+): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (session?.accessToken) {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/v1/investigations/export/bulk`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ iocs }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.detail ?? "Bulk STIX export failed.");
+  }
+
+  const blob = await response.blob();
+  downloadBlob(blob, filenameFromDisposition(response.headers.get("content-disposition"), "stix"));
+}
+
 export function exportBulkCsv(bulk: BulkResponse): void {
   const csv = bulkTriageRows(bulk).map((row) => row.map(escapeCsv).join(",")).join("\n");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);

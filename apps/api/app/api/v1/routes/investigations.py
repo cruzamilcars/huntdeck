@@ -209,6 +209,85 @@ async def export_investigation(
     )
 
 
+@router.post("/export/bulk")
+async def export_investigations_bulk_stix(
+    payload: BulkInvestigationRequest,
+    user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
+    quota_service=Depends(get_quota_service),
+    store=Depends(get_quota_store),
+    x_byok_providers: str | None = Header(default=None),
+) -> Response:
+    """STIX 2.1 bundle for a whole triage batch in one round-trip.
+
+    Same per-IOC quota/BYOK semantics as ``POST /investigations/bulk`` and
+    ``GET /export?format=stix``: malformed IOCs (422) and quota exhaustion
+    (402) are reported per item in the ``X-HuntDeck-Export-Errors`` header
+    count instead of failing the whole bundle; exact duplicates are
+    investigated once. If nothing succeeded the dominant error is returned
+    (402 when every valid IOC hit quota, else 422). Investigations are
+    persisted best-effort like the other export paths.
+    """
+    byok_providers = {
+        provider.strip() for provider in (x_byok_providers or "").split(",") if provider.strip()
+    }
+    seen: set[str] = set()
+    results: list[InvestigationResponse] = []
+    errors = 0
+    valid_seen = False
+    for raw in payload.iocs:
+        if raw in seen:
+            continue
+        seen.add(raw)
+        parsed_ioc = parse_ioc(raw)
+        if parsed_ioc.type == IocType.UNKNOWN:
+            errors += 1
+            continue
+        valid_seen = True
+        quota_decision = quota_service.reserve(user, settings.daily_free_quota, byok_providers)
+        if not quota_decision.allowed:
+            errors += 1
+            continue
+        result = await orchestrator.investigate(
+            raw,
+            used_byok=quota_decision.used_byok,
+            quota={
+                "free_queries_used": quota_decision.free_queries_used,
+                "byok_queries_used": quota_decision.byok_queries_used,
+                "reason": quota_decision.reason,
+                "daily_free_quota": settings.daily_free_quota,
+            },
+        )
+        try:
+            store.save_investigation(user, result)
+        except Exception:  # noqa: BLE001 - persistence must never break the response
+            logger.exception("Failed to persist investigation")
+        results.append(result)
+
+    if not results:
+        if valid_seen and errors:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Daily free quota exhausted. Configure BYOK to continue.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No valid IOCs to export.",
+        )
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    return Response(
+        content=_render_stix_many(results),
+        media_type="application/stix+json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="huntdeck-bulk-{stamp}.stix"',
+            "X-HuntDeck-Export-Errors": str(errors),
+            "X-HuntDeck-Export-Succeeded": str(len(results)),
+        },
+    )
+
+
 def _export_filename(normalized: str, ioc_type: str, format: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", normalized).strip("._")[:64] or "ioc"
     return f"huntdeck-{safe}-{ioc_type}.{format}"
@@ -305,13 +384,24 @@ def _stix_attack_url(technique_id: str) -> str:
     return f"https://attack.mitre.org/techniques/{base}"
 
 
-def _render_stix(result: InvestigationResponse) -> str:
-    """Render the investigation as a STIX 2.1 bundle (stdlib only)."""
-    now = _stix_now()
+def _stix_identity(now: str) -> dict:
+    return {
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": f"identity--{uuid.uuid5(uuid.NAMESPACE_DNS, 'huntdeck')}",
+        "created": now,
+        "modified": now,
+        "name": "HuntDeck",
+        "description": "HuntDeck OSINT investigation hub",
+        "identity_class": "system",
+    }
+
+
+def _stix_objects_for(result: InvestigationResponse, now: str) -> list[dict]:
+    """Indicator + attack-patterns + indicates relationships for one IOC."""
     ioc_type = str(result.ioc.type)
     normalized = result.ioc.normalized
 
-    identity_id = f"identity--{uuid.uuid5(uuid.NAMESPACE_DNS, 'huntdeck')}"
     indicator_id = (
         f"indicator--{uuid.uuid5(uuid.NAMESPACE_URL, f'huntdeck:{ioc_type}:{normalized}')}"
     )
@@ -344,19 +434,7 @@ def _render_stix(result: InvestigationResponse) -> str:
         "confidence": int(result.risk.score),
     }
 
-    objects: list[dict] = [
-        {
-            "type": "identity",
-            "spec_version": "2.1",
-            "id": identity_id,
-            "created": now,
-            "modified": now,
-            "name": "HuntDeck",
-            "description": "HuntDeck OSINT investigation hub",
-            "identity_class": "system",
-        },
-        indicator,
-    ]
+    objects: list[dict] = [indicator]
     for item in result.mappings.mitre_attack:
         technique_id = str(item.get("id", "")).strip()
         if not technique_id:
@@ -396,6 +474,34 @@ def _render_stix(result: InvestigationResponse) -> str:
             }
         )
 
+    return objects
+
+
+def _render_stix(result: InvestigationResponse) -> str:
+    """Render the investigation as a STIX 2.1 bundle (stdlib only)."""
+    now = _stix_now()
+    objects = [_stix_identity(now), *_stix_objects_for(result, now)]
+    bundle = {
+        "type": "bundle",
+        "id": f"bundle--{uuid.uuid4()}",
+        "objects": objects,
+    }
+    return json.dumps(bundle, indent=2)
+
+
+def _render_stix_many(results: list[InvestigationResponse]) -> str:
+    """One STIX 2.1 bundle for many IOCs: shared identity, per-IOC
+    indicators, attack-patterns/relationships deduplicated by object id
+    (the same technique indicated by 10 IOCs appears once)."""
+    now = _stix_now()
+    objects: list[dict] = [_stix_identity(now)]
+    seen: set[str] = set()
+    for result in results:
+        for obj in _stix_objects_for(result, now):
+            if obj["id"] in seen:
+                continue
+            seen.add(obj["id"])
+            objects.append(obj)
     bundle = {
         "type": "bundle",
         "id": f"bundle--{uuid.uuid4()}",

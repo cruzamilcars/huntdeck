@@ -9,7 +9,7 @@ import {
   parseBulkInput,
   type BulkResponse,
 } from "@/lib/api/investigations";
-import { exportBulkCsv } from "@/lib/api/exports";
+import { downloadBulkStixExport, exportBulkCsv } from "@/lib/api/exports";
 import { getSessionContext, type SessionContext } from "@/lib/api/session";
 
 const SEVERITY_COLORS: Record<string, string> = {
@@ -35,11 +35,31 @@ export function BulkPanel({
 }) {
   const [raw, setRaw] = useState("");
   const [loading, setLoading] = useState(false);
+  const [bulkStixBusy, setBulkStixBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bulk, setBulk] = useState<BulkResponse | null>(null);
 
   const preview = useMemo(() => parseBulkInput(raw), [raw]);
   const canSubmit = preview.iocs.length > 0 && !loading;
+
+  async function runBulkStix() {
+    setBulkStixBusy(true);
+    setError(null);
+    try {
+      // Re-exporta el lote ya triado (los iocs del resultado, sin re-pegar).
+      const iocs = bulk
+        ? [
+            ...bulk.results.map((r) => r.ioc.normalized),
+            ...bulk.errors.map((e) => e.ioc),
+          ]
+        : preview.iocs;
+      await downloadBulkStixExport(iocs, session);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bulk STIX export failed.");
+    } finally {
+      setBulkStixBusy(false);
+    }
+  }
 
   async function runBulk() {
     setLoading(true);
@@ -108,14 +128,25 @@ export function BulkPanel({
               {bulk.summary.succeeded} ok / {bulk.summary.failed} failed ({bulk.summary.unique}{" "}
               unique of {bulk.summary.requested})
             </p>
-            <button
-              type="button"
-              onClick={() => exportBulkCsv(bulk)}
-              className="flex items-center gap-2 border border-[var(--line)] px-2 py-1 text-xs font-black uppercase text-[var(--warning)] hover:bg-[var(--panel-2)]"
-            >
-              <Download size={12} />
-              Export CSV
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={bulkStixBusy}
+                onClick={() => void runBulkStix()}
+                className="flex items-center gap-2 border border-[var(--line)] px-2 py-1 text-xs font-black uppercase text-[var(--warning)] hover:bg-[var(--panel-2)] disabled:opacity-40"
+              >
+                {bulkStixBusy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                Export STIX
+              </button>
+              <button
+                type="button"
+                onClick={() => exportBulkCsv(bulk)}
+                className="flex items-center gap-2 border border-[var(--line)] px-2 py-1 text-xs font-black uppercase text-[var(--warning)] hover:bg-[var(--panel-2)]"
+              >
+                <Download size={12} />
+                Export CSV
+              </button>
+            </div>
           </div>
           <div className="divide-y divide-[var(--muted-line)] border border-[var(--line)]">
             {bulk.results.map((result) => (

@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { bulkTriageRows, exportBulkCsv } from "@/lib/api/exports";
+import { bulkTriageRows, downloadBulkStixExport, exportBulkCsv } from "@/lib/api/exports";
 import type { BulkResponse } from "@/lib/api/investigations";
 import type { InvestigationResponse } from "@/lib/api/types";
 
@@ -79,6 +79,34 @@ describe("bulkTriageRows", () => {
       .map((row) => row.map((v) => `"${v.replaceAll('"', '""')}"`).join(","))
       .join("\n");
     expect(csv).toContain('"Bad ""IOC"" here"');
+  });
+});
+
+describe("downloadBulkStixExport", () => {
+  it("posts iocs to the bulk stix endpoint and downloads the bundle", async () => {
+    const surface = stubDownloadSurface();
+    const blob = vi.fn().mockResolvedValue(new Blob(["{}"]));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (n: string) =>
+          n.toLowerCase() === "content-disposition"
+            ? 'attachment; filename="huntdeck-bulk-20261221.stix"'
+            : null,
+      },
+      blob,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await downloadBulkStixExport(["1.2.3.4", "evil.example"]);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/investigations/export/bulk"),
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(surface.anchor.download).toBe("huntdeck-bulk-20261221.stix");
+    expect(surface.anchor.click).toHaveBeenCalledTimes(1);
   });
 });
 

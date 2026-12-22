@@ -176,6 +176,36 @@ class SupabaseStore:
 
         return [_flatten(row) for row in rows]
 
+    def count_investigations(
+        self,
+        user: CurrentUser,
+        query: str | None = None,
+        severity: str | None = None,
+    ) -> int:
+        """COUNT via PostgREST Prefer: count=exact (Content-Range total)."""
+        params: dict[str, str] = {
+            "select": "normalized_ioc",
+            "org_id": f"eq.{user.org_id}",
+            "user_id": f"eq.{user.user_id}",
+            "limit": "1",
+            "offset": "0",
+        }
+        if query:
+            needle = query.replace("%", "").replace("_", "").replace("*", "").replace(",", "")
+            if needle:
+                params["normalized_ioc"] = f"ilike.*{needle}*"
+        if severity:
+            params["severity"] = f"eq.{severity}"
+        response = self._client.get(
+            "/investigations", params=params, headers={"Prefer": "count=exact"}
+        )
+        response.raise_for_status()
+        content_range = response.headers.get("content-range", "")
+        try:
+            return int(content_range.rsplit("/", 1)[-1])
+        except (ValueError, IndexError):
+            return len(response.json())
+
     def recent_investigations(
         self, user: CurrentUser, since_iso: str, limit: int = 2000
     ) -> list[dict[str, Any]]:

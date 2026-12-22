@@ -186,6 +186,58 @@ export async function fetchInvestigationHistory(
   return rows as InvestigationHistoryRow[];
 }
 
+export interface HistoryPage {
+  rows: InvestigationHistoryRow[];
+  total: number | null;
+  hasNext: boolean;
+}
+
+/** Same as fetchInvestigationHistory but also surfaces pagination headers
+ * (X-Total-Count / X-Has-Next) so "Next" is authoritative, not guessed
+ * from a full page. Headerless responses (older backends) fall back to
+ * the page-size heuristic at the call site. */
+export async function fetchInvestigationHistoryPage(
+  session: SessionContext | null = null,
+  limit = 20,
+  offset = 0,
+  filters: HistoryFilters = {}
+): Promise<HistoryPage> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (filters.q?.trim()) {
+    params.set("q", filters.q.trim());
+  }
+  if (filters.severity) {
+    params.set("severity", filters.severity);
+  }
+  const headers: Record<string, string> = {};
+  if (session?.accessToken) {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  }
+  if (session?.orgId) {
+    headers["X-Org-Id"] = session.orgId;
+  }
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/investigations/history?${params.toString()}`,
+    { headers }
+  );
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.detail ?? "Request failed.");
+  }
+  const rows = (await response.json()) as InvestigationHistoryRow[];
+  const totalRaw = response.headers.get("X-Total-Count");
+  const total = totalRaw != null && /^\d+$/.test(totalRaw) ? Number(totalRaw) : null;
+  const hasNextHeader = response.headers.get("X-Has-Next");
+  return {
+    rows,
+    total,
+    hasNext: hasNextHeader != null ? hasNextHeader === "true" : rows.length >= limit,
+  };
+}
+
 export async function fetchInvestigationStats(
   session: SessionContext | null = null,
   days = 14

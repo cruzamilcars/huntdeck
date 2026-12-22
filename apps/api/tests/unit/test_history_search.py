@@ -63,6 +63,15 @@ def test_history_filters_scoped_by_user(tmp_path) -> None:
     assert store.list_investigations(other, query="evil") == []
 
 
+def test_history_count_matches_filters(tmp_path) -> None:
+    store, user = _seeded(tmp_path)
+    assert store.count_investigations(user) == 3
+    assert store.count_investigations(user, query="evil") == 2
+    assert store.count_investigations(user, severity="low") == 1
+    assert store.count_investigations(user, query="evil", severity="high") == 1
+    assert store.count_investigations(user, query="nope") == 0
+
+
 def test_history_route_accepts_filters(tmp_path, monkeypatch) -> None:
     from app.domain.quota import service as quota_service
     from app.main import app
@@ -81,6 +90,14 @@ def test_history_route_accepts_filters(tmp_path, monkeypatch) -> None:
     ok = client.get("/api/v1/investigations/history", params={"q": "evil", "severity": "critical"})
     assert ok.status_code == 200
     assert [r["normalized_ioc"] for r in ok.json()] == ["evil.example"]
+    assert ok.headers["X-Total-Count"] == "1"
+    assert ok.headers["X-Has-Next"] == "false"
+
+    paged = client.get(
+        "/api/v1/investigations/history", params={"q": "evil", "limit": 1, "offset": 0}
+    )
+    assert paged.headers["X-Total-Count"] == "2"
+    assert paged.headers["X-Has-Next"] == "true"
 
     bad = client.get("/api/v1/investigations/history", params={"severity": "banana"})
     assert bad.status_code == 422

@@ -46,6 +46,7 @@ _BULK_CONCURRENCY = 5
 
 @router.get("/history", response_model=list[dict])
 async def investigation_history(
+    response: Response,
     user: CurrentUser = Depends(get_current_user),
     store=Depends(get_quota_store),
     limit: int = Query(default=50, ge=1, le=200),
@@ -54,9 +55,16 @@ async def investigation_history(
     severity: Literal["critical", "high", "medium", "low", "unknown"] | None = Query(default=None),
 ) -> list[dict]:
     """History with optional text (``q``, case-insensitive substring of the
-    normalized IOC) and severity filters — server-side so large histories
-    page correctly instead of filtering the current page client-side."""
-    return store.list_investigations(user, limit, offset, query=q, severity=severity)
+    normalized IOC) and severity filters - server-side so large histories
+    page correctly instead of filtering the current page client-side.
+
+    Pagination metadata travels in headers (``X-Total-Count`` matching the
+    same filters, ``X-Has-Next``) so the body shape stays a plain list."""
+    rows = store.list_investigations(user, limit, offset, query=q, severity=severity)
+    total = store.count_investigations(user, query=q, severity=severity)
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-Next"] = "true" if offset + len(rows) < total else "false"
+    return rows
 
 
 @router.get("/stats", response_model=dict)

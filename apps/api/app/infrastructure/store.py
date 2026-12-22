@@ -185,14 +185,10 @@ class SqliteStore:
             )
             self._connection.commit()
 
-    def list_investigations(
-        self,
-        user: CurrentUser,
-        limit: int = 50,
-        offset: int = 0,
-        query: str | None = None,
-        severity: str | None = None,
-    ) -> list[dict]:
+    @staticmethod
+    def _history_where(
+        user: CurrentUser, query: str | None, severity: str | None
+    ) -> tuple[str, list[object]]:
         clauses = ["org_id = ?", "user_id = ?"]
         params: list[object] = [user.org_id, user.user_id]
         if query:
@@ -204,17 +200,44 @@ class SqliteStore:
         if severity:
             clauses.append("severity = ?")
             params.append(severity)
+        return " AND ".join(clauses), params
+
+    def list_investigations(
+        self,
+        user: CurrentUser,
+        limit: int = 50,
+        offset: int = 0,
+        query: str | None = None,
+        severity: str | None = None,
+    ) -> list[dict]:
+        where, params = self._history_where(user, query, severity)
         params.extend([limit, offset])
         with self._lock:
             rows = self._connection.execute(
                 "SELECT raw_ioc, normalized_ioc, ioc_type, risk_score, severity, "
                 "       sources, used_byok, created_at "
                 "FROM investigations "
-                f"WHERE {' AND '.join(clauses)} "
+                f"WHERE {where} "
                 "ORDER BY created_at DESC LIMIT ? OFFSET ?",
                 tuple(params),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def count_investigations(
+        self,
+        user: CurrentUser,
+        query: str | None = None,
+        severity: str | None = None,
+    ) -> int:
+        """Total rows matching the same filters as list_investigations
+        (pagination metadata: X-Total-Count / X-Has-Next)."""
+        where, params = self._history_where(user, query, severity)
+        with self._lock:
+            row = self._connection.execute(
+                f"SELECT COUNT(*) FROM investigations WHERE {where}",
+                tuple(params),
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def recent_investigations(
         self,

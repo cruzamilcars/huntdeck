@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { ModulePanel } from "@/components/results/module-panel";
 import {
-  fetchInvestigationHistory,
+  fetchInvestigationHistoryPage,
   type InvestigationHistoryRow,
 } from "@/lib/api/investigations";
 import { getSessionContext, type SessionContext } from "@/lib/api/session";
@@ -26,6 +26,8 @@ export function HistoryPanel() {
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
   const [severity, setSeverity] = useState("");
+  const [hasNext, setHasNext] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
 
   useEffect(() => {
     getSessionContext().then(setSession);
@@ -36,13 +38,15 @@ export function HistoryPanel() {
       return;
     }
     let cancelled = false;
-    fetchInvestigationHistory(session, PAGE_SIZE, page * PAGE_SIZE, {
+    fetchInvestigationHistoryPage(session, PAGE_SIZE, page * PAGE_SIZE, {
       q: query,
       severity: severity || undefined,
     })
       .then((data) => {
         if (!cancelled) {
-          setRows(data);
+          setRows(data.rows);
+          setHasNext(data.hasNext);
+          setTotal(data.total);
         }
       })
       .catch((err) => {
@@ -142,9 +146,12 @@ export function HistoryPanel() {
         >
           <ChevronLeft size={14} /> Prev
         </button>
+        <span className="text-xs uppercase text-[var(--muted)]">
+          {total != null ? `${total} total · ` : ""}page {page + 1}
+        </span>
         <button
           type="button"
-          disabled={rows.length < PAGE_SIZE}
+          disabled={!hasNext}
           onClick={() => setPage((current) => current + 1)}
           className="flex items-center gap-1 border border-[var(--muted-line)] px-3 py-1 text-xs uppercase enabled:hover:border-[var(--warning)] disabled:opacity-30"
         >

@@ -190,15 +190,29 @@ class SqliteStore:
         user: CurrentUser,
         limit: int = 50,
         offset: int = 0,
+        query: str | None = None,
+        severity: str | None = None,
     ) -> list[dict]:
+        clauses = ["org_id = ?", "user_id = ?"]
+        params: list[object] = [user.org_id, user.user_id]
+        if query:
+            # LIKE case-insensitive sobre normalized_ioc; %/_ escapados
+            # para que el texto del usuario sea literal, no patron SQL.
+            needle = query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append("LOWER(normalized_ioc) LIKE ? ESCAPE '\\'")
+            params.append(f"%{needle}%")
+        if severity:
+            clauses.append("severity = ?")
+            params.append(severity)
+        params.extend([limit, offset])
         with self._lock:
             rows = self._connection.execute(
                 "SELECT raw_ioc, normalized_ioc, ioc_type, risk_score, severity, "
                 "       sources, used_byok, created_at "
                 "FROM investigations "
-                "WHERE org_id = ? AND user_id = ? "
+                f"WHERE {' AND '.join(clauses)} "
                 "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                (user.org_id, user.user_id, limit, offset),
+                tuple(params),
             ).fetchall()
         return [dict(row) for row in rows]
 

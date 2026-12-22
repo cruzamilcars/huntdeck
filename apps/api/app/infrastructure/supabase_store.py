@@ -142,7 +142,12 @@ class SupabaseStore:
         response.raise_for_status()
 
     def list_investigations(
-        self, user: CurrentUser, limit: int = 50, offset: int = 0
+        self,
+        user: CurrentUser,
+        limit: int = 50,
+        offset: int = 0,
+        query: str | None = None,
+        severity: str | None = None,
     ) -> list[dict[str, Any]]:
         params: dict[str, str] = {
             "select": HISTORY_SELECT,
@@ -152,6 +157,14 @@ class SupabaseStore:
             "limit": str(limit),
             "offset": str(offset),
         }
+        if query:
+            # PostgREST ilike con '*' de wildcard; neutralizar comodines
+            # del usuario para que busque texto literal case-insensitive.
+            needle = query.replace("%", "").replace("_", "").replace("*", "").replace(",", "")
+            if needle:
+                params["normalized_ioc"] = f"ilike.*{needle}*"
+        if severity:
+            params["severity"] = f"eq.{severity}"
         response = self._client.get("/investigations", params=params)
         response.raise_for_status()
         rows: list[dict[str, Any]] = response.json()

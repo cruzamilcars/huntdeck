@@ -161,15 +161,28 @@ async function apiGet(
   return response.json();
 }
 
+export interface HistoryFilters {
+  q?: string;
+  severity?: string;
+}
+
 export async function fetchInvestigationHistory(
   session: SessionContext | null = null,
   limit = 20,
-  offset = 0
+  offset = 0,
+  filters: HistoryFilters = {}
 ): Promise<InvestigationHistoryRow[]> {
-  const rows = await apiGet(
-    `/api/v1/investigations/history?limit=${limit}&offset=${offset}`,
-    session
-  );
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (filters.q?.trim()) {
+    params.set("q", filters.q.trim());
+  }
+  if (filters.severity) {
+    params.set("severity", filters.severity);
+  }
+  const rows = await apiGet(`/api/v1/investigations/history?${params.toString()}`, session);
   return rows as InvestigationHistoryRow[];
 }
 

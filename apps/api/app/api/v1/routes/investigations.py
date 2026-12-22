@@ -50,8 +50,13 @@ async def investigation_history(
     store=Depends(get_quota_store),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    q: str | None = Query(default=None, max_length=256),
+    severity: Literal["critical", "high", "medium", "low", "unknown"] | None = Query(default=None),
 ) -> list[dict]:
-    return store.list_investigations(user, limit, offset)
+    """History with optional text (``q``, case-insensitive substring of the
+    normalized IOC) and severity filters — server-side so large histories
+    page correctly instead of filtering the current page client-side."""
+    return store.list_investigations(user, limit, offset, query=q, severity=severity)
 
 
 @router.get("/stats", response_model=dict)

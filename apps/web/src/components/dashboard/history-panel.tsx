@@ -24,6 +24,8 @@ export function HistoryPanel() {
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<SessionContext | null>(null);
   const [page, setPage] = useState(0);
+  const [query, setQuery] = useState("");
+  const [severity, setSeverity] = useState("");
 
   useEffect(() => {
     getSessionContext().then(setSession);
@@ -34,7 +36,10 @@ export function HistoryPanel() {
       return;
     }
     let cancelled = false;
-    fetchInvestigationHistory(session, PAGE_SIZE, page * PAGE_SIZE)
+    fetchInvestigationHistory(session, PAGE_SIZE, page * PAGE_SIZE, {
+      q: query,
+      severity: severity || undefined,
+    })
       .then((data) => {
         if (!cancelled) {
           setRows(data);
@@ -48,7 +53,7 @@ export function HistoryPanel() {
     return () => {
       cancelled = true;
     };
-  }, [session, page]);
+  }, [session, page, query, severity]);
 
   if (error) {
     return (
@@ -72,6 +77,33 @@ export function HistoryPanel() {
       title="Investigation history"
       meta={`page ${page + 1}`}
     >
+      <div className="mb-3 flex flex-wrap gap-2">
+        <input
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPage(0);
+          }}
+          placeholder="FILTER BY IOC..."
+          spellCheck={false}
+          className="h-9 min-w-0 flex-1 border border-[var(--line)] bg-black px-2 text-xs font-bold uppercase text-white outline-none"
+        />
+        <select
+          value={severity}
+          onChange={(event) => {
+            setSeverity(event.target.value);
+            setPage(0);
+          }}
+          className="h-9 border border-[var(--line)] bg-black px-2 text-xs font-bold uppercase text-white outline-none"
+        >
+          <option value="">Any severity</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+          <option value="unknown">Unknown</option>
+        </select>
+      </div>
       {rows.length === 0 ? (
         <p className="p-4 text-xs uppercase text-[var(--muted)]">No records on this page.</p>
       ) : (

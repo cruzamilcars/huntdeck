@@ -1,5 +1,5 @@
 import type { InvestigationResponse } from "@/lib/api/types";
-import type { BulkResponse } from "@/lib/api/investigations";
+import type { BulkResponse, WatchItem } from "@/lib/api/investigations";
 import type { SessionContext } from "@/lib/api/session";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
@@ -182,6 +182,52 @@ export async function downloadBulkStixExport(
 
   const blob = await response.blob();
   downloadBlob(blob, filenameFromDisposition(response.headers.get("content-disposition"), "stix"));
+}
+
+/**
+ * Rows for the watchlist CSV export: one row per tracked IOC with its last
+ * verdict and drift state — the file the SOC drops into a ticket or a
+ * spreadsheet. Pure formatting (``watchlistRows``) so tests assert exact
+ * CSV without DOM; data comes from the already-fetched list (no quota).
+ */
+export function watchlistRows(items: WatchItem[]): string[][] {
+  const rows = [
+    [
+      "ioc",
+      "type",
+      "note",
+      "last_severity",
+      "last_risk_score",
+      "previous_severity",
+      "previous_score",
+      "changed",
+      "changed_at",
+      "last_checked_at",
+      "created_at",
+    ],
+  ];
+  for (const item of items) {
+    rows.push([
+      item.normalized_ioc,
+      item.ioc_type,
+      item.note ?? "",
+      item.last_severity ?? "",
+      item.last_risk_score != null ? String(item.last_risk_score) : "",
+      item.previous_severity ?? "",
+      item.previous_score != null ? String(item.previous_score) : "",
+      item.changed ? "true" : "false",
+      item.changed_at ?? "",
+      item.last_checked_at ?? "",
+      item.created_at,
+    ]);
+  }
+  return rows;
+}
+
+export function exportWatchlistCsv(items: WatchItem[]): void {
+  const csv = watchlistRows(items).map((row) => row.map(escapeCsv).join(",")).join("\n");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  downloadBlob(csv, `huntdeck-watchlist-${stamp}.csv`, "text/csv;charset=utf-8");
 }
 
 export function exportBulkCsv(bulk: BulkResponse): void {

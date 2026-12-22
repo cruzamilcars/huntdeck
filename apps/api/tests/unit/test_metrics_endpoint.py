@@ -34,17 +34,14 @@ def test_counters_increment() -> None:
 
 
 def test_metrics_route_serves_prometheus_text() -> None:
-    client = TestClient(app)
-    response = client.get("/api/v1/system/metrics")
+    # ONE HTTP call total for this file: the suite shares the anon
+    # rate-limit bucket (60/min) in a single CI process, and POSTing real
+    # investigations would also burn the shared dev-user daily quota that
+    # later tests depend on. Direct increments + a single scrape prove
+    # both the wiring and the exposition format.
+    metrics.inc_investigation("single")
+    response = TestClient(app).get("/api/v1/system/metrics")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     assert "huntdeck_investigations_total" in response.text
-
-
-def test_investigate_increments_counter() -> None:
-    # Direct increments + scrape: a real POST /investigations here would
-    # burn the shared dev-user daily quota and anon rate-limit bucket that
-    # later suite tests depend on (CI runs everything in one process).
-    metrics.inc_investigation("single")
-    body = TestClient(app).get("/api/v1/system/metrics").text
-    assert 'huntdeck_investigations_total{endpoint="single"} 1' in body
+    assert 'huntdeck_investigations_total{endpoint="single"} 1' in response.text

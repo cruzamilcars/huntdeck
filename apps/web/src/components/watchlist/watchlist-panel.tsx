@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { FormEvent, memo, useEffect, useState } from "react";
 
 import {
@@ -10,6 +10,7 @@ import {
   recheckWatchItem,
   type WatchItem,
 } from "@/lib/api/investigations";
+import { exportWatchlistCsv } from "@/lib/api/exports";
 import { getSessionContext, type SessionContext } from "@/lib/api/session";
 import type { InvestigationResponse } from "@/lib/api/types";
 
@@ -116,7 +117,18 @@ export const WatchlistPanel = memo(function WatchlistPanel({
     <section className="brutal-panel p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-xs font-black uppercase">Watchlist</h2>
-        <span className="text-xs uppercase text-[var(--muted)]">{items.length} items</span>
+        <span className="flex items-center gap-3">
+          <span className="text-xs uppercase text-[var(--muted)]">{items.length} items</span>
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => exportWatchlistCsv(items)}
+            className="flex items-center gap-1 border border-[var(--line)] px-2 py-1 text-xs font-black uppercase text-[var(--warning)] hover:bg-[var(--panel-2)] disabled:opacity-40"
+          >
+            <Download size={12} />
+            Export CSV
+          </button>
+        </span>
       </div>
 
       <form onSubmit={onAdd} className="mb-3 flex gap-2">

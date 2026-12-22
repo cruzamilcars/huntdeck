@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
   org_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   last_used_at TEXT,
-  enabled INTEGER NOT NULL DEFAULT 1
+  enabled INTEGER NOT NULL DEFAULT 1,
+  expires_at TEXT
 );
 """
 
@@ -89,8 +90,17 @@ class SqliteStore:
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(SCHEMA)
             self._ensure_watchlist_drift_columns(connection)
+            self._ensure_api_key_expiry_column(connection)
         self._connection = self._connect(check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+
+    @staticmethod
+    def _ensure_api_key_expiry_column(connection: sqlite3.Connection) -> None:
+        """Idempotent migration for DBs created before key expiry."""
+        existing = {row[1] for row in connection.execute("PRAGMA table_info(api_keys)")}
+        if "expires_at" not in existing:
+            connection.execute("ALTER TABLE api_keys ADD COLUMN expires_at TEXT")
+            connection.commit()
 
     @staticmethod
     def _ensure_watchlist_drift_columns(connection: sqlite3.Connection) -> None:
@@ -490,11 +500,14 @@ class SqliteStore:
 
     # --- service API keys ----------------------------------------------------
 
-    def create_api_key(self, name: str, org_id: str, key_hash: str) -> int:
+    def create_api_key(
+        self, name: str, org_id: str, key_hash: str, expires_at: str | None = None
+    ) -> int:
         with self._lock:
             cursor = self._connection.execute(
-                "INSERT INTO api_keys (name, key_hash, org_id, created_at) VALUES (?, ?, ?, ?)",
-                (name, key_hash, org_id, datetime.now(UTC).isoformat()),
+                "INSERT INTO api_keys (name, key_hash, org_id, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (name, key_hash, org_id, datetime.now(UTC).isoformat(), expires_at),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -502,8 +515,8 @@ class SqliteStore:
     def list_api_keys(self) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT id, name, org_id, created_at, last_used_at, enabled FROM api_keys "
-                "ORDER BY created_at DESC"
+                "SELECT id, name, org_id, created_at, last_used_at, enabled, expires_at "
+                "FROM api_keys ORDER BY created_at DESC"
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -515,13 +528,26 @@ class SqliteStore:
             self._connection.commit()
             return cursor.rowcount > 0
 
+    @staticmethod
+    def _key_expired(expires_at: str | None) -> bool:
+        if not expires_at:
+            return False
+        try:
+            when = datetime.fromisoformat(str(expires_at))
+        except ValueError:
+            return True  # fecha ilegible: fail-closed, nunca valido
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return when <= datetime.now(UTC)
+
     def verify_api_key(self, key_hash: str) -> str | None:
-        """Return the org_id bound to the key, or None when invalid."""
+        """Return the org_id bound to the key, or None when invalid/expired."""
         with self._lock:
             row = self._connection.execute(
-                "SELECT org_id FROM api_keys WHERE key_hash = ? AND enabled = 1", (key_hash,)
+                "SELECT org_id, expires_at FROM api_keys WHERE key_hash = ? AND enabled = 1",
+                (key_hash,),
             ).fetchone()
-            if row is None:
+            if row is None or self._key_expired(row[1]):
                 return None
             self._connection.execute(
                 "UPDATE api_keys SET last_used_at = ? WHERE key_hash = ?",

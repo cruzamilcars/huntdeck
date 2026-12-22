@@ -4,6 +4,27 @@ from app.core.security import hash_api_key
 from app.infrastructure.store import SqliteStore
 
 
+def test_api_key_expiry(tmp_path) -> None:
+    """Expired keys are rejected fail-closed; future/no expiry still work."""
+    from datetime import UTC, datetime, timedelta
+
+    store = SqliteStore(str(tmp_path / "keys-exp.db"))
+    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    future = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+
+    store.create_api_key("expired", "o1", hash_api_key("hd_old"), expires_at=past)
+    store.create_api_key("valid", "o1", hash_api_key("hd_new"), expires_at=future)
+    store.create_api_key("forever", "o1", hash_api_key("hd_forever"))
+
+    assert store.verify_api_key(hash_api_key("hd_old")) is None
+    assert store.verify_api_key(hash_api_key("hd_new")) == "o1"
+    assert store.verify_api_key(hash_api_key("hd_forever")) == "o1"
+
+    rows = {r["name"]: r for r in store.list_api_keys()}
+    assert rows["expired"]["expires_at"] == past
+    assert rows["forever"]["expires_at"] is None
+
+
 def test_api_key_crud_and_verification(tmp_path) -> None:
     store = SqliteStore(str(tmp_path / "keys.db"))
 

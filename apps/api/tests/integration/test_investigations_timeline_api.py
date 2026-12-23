@@ -26,6 +26,47 @@ def _stub_store(rows, captured):
     return SimpleNamespace(history_for_ioc=history_for_ioc)
 
 
+def test_timeline_endpoint_cache_headers() -> None:
+    # Direct route call (no HTTP): the suite shares one anon rate-limit
+    # bucket in a single CI process - extra GETs here previously tipped
+    # an unrelated watchlist test into 429s.
+    import asyncio
+
+    from fastapi import Response
+
+    from app.core.config import Settings
+    from app.core.security import CurrentUser
+    from app.api.v1.routes.investigations import ioc_timeline
+
+    user = CurrentUser(user_id="u1", org_id="o1")
+
+    async def _call(rows):
+        resp = Response()
+        captured: dict = {}
+        payload = await ioc_timeline(
+            response=resp,
+            ioc="evil.example",
+            user=user,
+            settings=Settings(),
+            store=_stub_store(rows, captured),
+            limit=20,
+        )
+        return resp, payload
+
+    fresh_resp, _ = asyncio.run(
+        _call([_row("evil.example", hours_ago=1, severity="low", score=10, ioc_type="domain")])
+    )
+    stale_resp, _ = asyncio.run(
+        _call([_row("evil.example", hours_ago=200, severity="low", score=10, ioc_type="domain")])
+    )
+
+    for resp in (fresh_resp, stale_resp):
+        assert resp.headers["Cache-Control"] == "private, max-age=60"
+        assert resp.headers["Vary"] == "Authorization"
+    assert fresh_resp.headers["X-HuntDeck-Timeline-Stale"] == "false"
+    assert stale_resp.headers["X-HuntDeck-Timeline-Stale"] == "true"
+
+
 def test_timeline_endpoint_returns_chronological_drift_with_freshness() -> None:
     rows = [
         _row("evil.example", hours_ago=1, severity="critical", score=95, ioc_type="domain"),

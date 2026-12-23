@@ -110,6 +110,7 @@ async def trending_threats(
 
 @router.get("/timeline", response_model=dict)
 async def ioc_timeline(
+    response: Response,
     ioc: str = Query(min_length=1, max_length=4096),
     user: CurrentUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
@@ -137,13 +138,20 @@ async def ioc_timeline(
             detail="Unsupported or malformed IOC.",
         )
     rows = store.history_for_ioc(user, parsed.normalized, limit)
-    return build_timeline(
+    timeline = build_timeline(
         parsed.normalized,
         str(parsed.type),
         rows,
         limit=limit,
         ttl_hours=settings.trending_freshness_ttl_hours,
     )
+    # Private short cache: verdict history changes only on new
+    # investigations, and the payload is per-user (never shared caches).
+    response.headers["Cache-Control"] = "private, max-age=60"
+    response.headers["Vary"] = "Authorization"
+    stale = bool(timeline.get("stale"))
+    response.headers["X-HuntDeck-Timeline-Stale"] = "true" if stale else "false"
+    return timeline
 
 
 @router.get("/export")

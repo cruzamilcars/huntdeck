@@ -4,6 +4,39 @@ All notable changes to HuntDeck are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-23
+
+from 0.1.0 the API, the console and the security posture grew from
+single-IOC lookup into a triage loop (paste → investigate → watch →
+export → notify). Highlights since 0.1.0:
+
+### Added
+- **Bulk triage**: `POST /investigations/bulk` (25 IOCs, per-item quota
+  errors, exact dedup) + console panel with paste parsing, preview and
+  pivots (#14, #17); **CSV + merged STIX bundle exports** for the whole
+  batch (#19, #24).
+- **Trends + freshness**: `/investigations/trending` with stale/revalidate
+  flags and a dashboard panel (#15); **per-IOC verdict timeline** with
+  drift and private 60 s cache headers (#16, #30).
+- **Watchlist drift**: re-checks flag `changed` with the previous verdict
+  (#18), CSV export (#25), signed `verdict.changed` **webhook** (#31).
+- **History search**: server-side `q` + `severity` filters with
+  `X-Total-Count` / `X-Has-Next` pagination metadata (#26, #27).
+- **Prometheus metrics**: `GET /system/metrics` counters for
+  investigations and exports (#29).
+
+### Security
+- **Fail-closed auth**: without `SUPABASE_JWT_SECRET` the API answers 503
+  unless `ALLOW_DEV_AUTH=1` is explicit (#20).
+- **Service keys bound to their org** (`X-Org-Id` can no longer escalate
+  horizontally, #22) with **optional expiry** (#28).
+- Rate-limit headers (`X-RateLimit-*` + `Retry-After`, #23) and an
+  identity-bounded rate limiter; HSTS under TLS (#21).
+
+### Exports
+- Server-side TXT/CSV/STIX 2.1 downloads with SIEM/TIP ingestion guide
+  (#13), defang-aware parsing (#11), STIX 2.1 bundles (#12).
+
 ## [0.1.0] - 2026-08-24
 
 First public release.

@@ -62,6 +62,13 @@ class BulkInvestigationRequest(BaseModel):
     )
 
 
+class BulkTextRequest(BaseModel):
+    """Raw pasted text for the bulk endpoint: one IOC per line (or
+    comma/semicolon/tab separated), parsed server-side."""
+
+    text: str = Field(min_length=1, max_length=65536)
+
+
 class BulkItemError(BaseModel):
     ioc: str
     status: int
@@ -79,3 +86,6 @@ class BulkInvestigationResponse(BaseModel):
     results: list[InvestigationResponse]
     errors: list[BulkItemError]
     summary: BulkSummary
+    # True only from /bulk/text when unique IOCs exceeded the cap and the
+    # tail was dropped (never silently: the caller sees it here).
+    truncated: bool = False

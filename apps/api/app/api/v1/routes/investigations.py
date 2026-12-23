@@ -19,6 +19,7 @@ from app.domain.quota.service import QuotaDecision, get_quota_service, get_quota
 from app.schemas.investigation import (
     BulkInvestigationRequest,
     BulkInvestigationResponse,
+    BulkTextRequest,
     BulkItemError,
     BulkSummary,
     InvestigationRequest,
@@ -43,6 +44,28 @@ router = APIRouter(prefix="/investigations", tags=["investigations"])
 
 MAX_BULK_IOCS = 25
 _BULK_CONCURRENCY = 5
+
+
+def parse_bulk_text(text: str, max_iocs: int = MAX_BULK_IOCS) -> tuple[list[str], bool]:
+    """Split pasted text into IOCs: newlines/commas/semicolons/tabs,
+    trimmed, deduped case-insensitively keeping first-seen casing.
+    Returns (iocs, truncated) — truncated is True when unique entries
+    exceeded the cap (tail dropped but reported, never silent)."""
+    seen: set[str] = set()
+    iocs: list[str] = []
+    unique = 0
+    for raw in re.split(r"[\n,;\t]+", text):
+        value = raw.strip()
+        if not value:
+            continue
+        key = value.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique += 1
+        if len(iocs) < max_iocs:
+            iocs.append(value)
+    return iocs, unique > max_iocs
 
 
 @router.get("/history", response_model=list[dict])
@@ -532,6 +555,43 @@ def _render_stix_many(results: list[InvestigationResponse]) -> str:
         "objects": objects,
     }
     return json.dumps(bundle, indent=2)
+
+
+@router.post("/bulk/text", response_model=BulkInvestigationResponse, status_code=status.HTTP_200_OK)
+async def investigate_bulk_text(
+    payload: BulkTextRequest,
+    user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
+    quota_service=Depends(get_quota_service),
+    store=Depends(get_quota_store),
+    x_byok_providers: str | None = Header(default=None),
+) -> BulkInvestigationResponse:
+    """Bulk triage from raw pasted text (one IOC per line / comma separated).
+
+    Parses server-side with the same rules as the console preview
+    (split, trim, case-insensitive dedup first-seen, cap 25) and then runs
+    the exact ``POST /investigations/bulk`` flow. ``truncated`` in the
+    response is True when unique entries exceeded the cap. Empty after
+    parsing -> 422 without consuming quota.
+    """
+    iocs, truncated = parse_bulk_text(payload.text)
+    if not iocs:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No IOCs found in the pasted text.",
+        )
+    result = await investigate_bulk(
+        payload=BulkInvestigationRequest(iocs=iocs),
+        user=user,
+        settings=settings,
+        orchestrator=orchestrator,
+        quota_service=quota_service,
+        store=store,
+        x_byok_providers=x_byok_providers,
+    )
+    result.truncated = truncated
+    return result
 
 
 @router.post("/bulk", response_model=BulkInvestigationResponse, status_code=status.HTTP_200_OK)

@@ -10,6 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from app.core import metrics as http_metrics
 from app.core.config import Settings, get_settings
 from app.core.security import CurrentUser, get_current_user
 from app.domain.ioc.parser import parse_ioc
@@ -202,6 +203,7 @@ async def export_investigation(
     except Exception:  # noqa: BLE001 - persistence must never break the response
         logger.exception("Failed to persist investigation")
 
+    http_metrics.inc_export(format)
     filename = _export_filename(result.ioc.normalized, result.ioc.type, format)
     if format == "csv":
         return Response(
@@ -289,6 +291,7 @@ async def export_investigations_bulk_stix(
             detail="No valid IOCs to export.",
         )
 
+    http_metrics.inc_export("stix_bulk", len(results))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     return Response(
         content=_render_stix_many(results),
@@ -597,6 +600,7 @@ async def investigate_bulk(
             store.save_investigation(user, result)
         except Exception:  # noqa: BLE001 - persistence must never break the response
             logger.exception("Failed to persist investigation")
+        http_metrics.inc_investigation("bulk")
         return result
 
     outcomes = await asyncio.gather(
@@ -667,4 +671,5 @@ async def investigate_ioc(
         store.save_investigation(user, result)
     except Exception:  # noqa: BLE001 - persistence must never break the response
         logger.exception("Failed to persist investigation")
+    http_metrics.inc_investigation("single")
     return result

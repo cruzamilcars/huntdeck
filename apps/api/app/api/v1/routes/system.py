@@ -5,8 +5,9 @@ their API key is not configured, so operators and the dashboard can show
 exactly what evidence is real. Never exposes key values.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
+from app.core import metrics as http_metrics
 from app.core.config import get_settings
 from app.core.security import CurrentUser, get_current_user
 from app.services.orchestrator import get_orchestrator
@@ -43,6 +44,20 @@ ALWAYS_LIVE = {
     "mcp-dexscreener",
     "mcp-solana",
 }
+
+
+@router.get("/metrics")
+async def system_metrics(
+    user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    """Prometheus exposition of in-process counters (investigations by
+    endpoint, exports by format). Authenticated like the rest of /system;
+    counters reset with the process (Prometheus convention)."""
+    _ = user
+    return Response(
+        content=http_metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @router.get("/providers", response_model=list[dict])

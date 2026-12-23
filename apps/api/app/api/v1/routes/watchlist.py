@@ -10,6 +10,7 @@ from app.domain.ioc.types import IocType
 from app.domain.quota.service import get_quota_store
 from app.schemas.investigation import InvestigationResponse
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
+from app.services.webhooks import maybe_notify_drift
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,15 @@ async def list_watchlist(
             )
             store.touch_watch_item(
                 user, item["normalized_ioc"], result.risk.score, result.risk.severity
+            )
+            await maybe_notify_drift(
+                settings,
+                normalized_ioc=item["normalized_ioc"],
+                ioc_type=str(item.get("ioc_type") or ""),
+                previous_severity=item.get("last_severity"),
+                previous_score=item.get("last_risk_score"),
+                severity=str(result.risk.severity),
+                score=result.risk.score,
             )
             refreshed += 1
         except Exception:  # noqa: BLE001 - listing must survive provider failures
@@ -129,6 +139,7 @@ async def recheck_watch_item(
     user: CurrentUser = Depends(get_current_user),
     store=Depends(get_quota_store),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
+    settings: Settings = Depends(get_settings),
 ) -> InvestigationResponse:
     items = store.list_watch_items(user)
     target = next((item for item in items if item["normalized_ioc"] == normalized_ioc), None)
@@ -147,4 +158,13 @@ async def recheck_watch_item(
         store.touch_watch_item(user, normalized_ioc, result.risk.score, result.risk.severity)
     except Exception:  # noqa: BLE001 - recheck must not fail because of persistence
         logger.exception("Failed to update watch item %s", normalized_ioc)
+    await maybe_notify_drift(
+        settings,
+        normalized_ioc=normalized_ioc,
+        ioc_type=str(target.get("ioc_type") or ""),
+        previous_severity=target.get("last_severity"),
+        previous_score=target.get("last_risk_score"),
+        severity=str(result.risk.severity),
+        score=result.risk.score,
+    )
     return result

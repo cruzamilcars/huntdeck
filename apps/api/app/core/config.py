@@ -28,6 +28,14 @@ class Settings(BaseSettings):
         ),
     )
     supabase_jwt_secret: str | None = None
+    webhook_url: str | None = Field(
+        default=None,
+        description="Outbound webhook URL for verdict-drift events (empty = disabled).",
+    )
+    webhook_signing_secret: str | None = Field(
+        default=None,
+        description="HMAC-SHA256 signing secret for webhook bodies (X-HuntDeck-Signature).",
+    )
     allow_dev_auth: bool = Field(
         default=False,
         description=(

@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -100,3 +101,74 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return f"key:{fingerprint}", self.settings.service_rate_limit_per_minute
         client = request.client.host if request.client else "unknown"
         return client, self.settings.rate_limit_per_minute
+
+
+class BodyTooLarge(Exception):
+    """Streamed body exceeded the cap; BodySizeLimitMiddleware answers 413."""
+
+
+class BodySizeLimitMiddleware:
+    """Reject oversized request bodies before any handler reads them.
+
+    Two paths to an honest ``413``: a ``Content-Length`` over the cap is
+    refused up front (the body is never read at all), and bodies without a
+    usable header (chunked or lying clients) are counted as they stream in.
+    A truncated read would surface later as a misleading ``400`` parse
+    error instead of naming the real problem.
+    """
+
+    def __init__(self, app: Callable, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = _content_length(scope)
+        if declared is not None and declared > self.max_bytes:
+            await self._send_413(send)
+            return
+
+        received = 0
+
+        async def guarded_receive() -> dict:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise BodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, guarded_receive, send)
+        except BodyTooLarge:
+            await self._send_413(send)
+
+    async def _send_413(self, send: Callable) -> None:
+        body = json.dumps(
+            {"detail": f"Request body exceeds the {self.max_bytes} byte limit."}
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+def _content_length(scope: dict) -> int | None:
+    for name, value in scope.get("headers", []):
+        if name == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None

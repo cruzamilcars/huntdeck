@@ -7,7 +7,11 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.v1.api import api_router
 from app.core.config import get_settings
-from app.core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.mcp import McpAuthMiddleware, get_mcp_http_app, mount_mcp
 
 logger = logging.getLogger(__name__)
@@ -30,6 +34,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     # Innermost first: /mcp requests still pass through CORS/security/rate-limit.
+    # Body cap sits innermost so the 413 still gets CORS, security headers and
+    # rate-limit accounting from the layers above it.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(McpAuthMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(

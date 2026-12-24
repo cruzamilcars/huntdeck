@@ -111,10 +111,35 @@ async def get_current_user(
 
     return CurrentUser(
         user_id=str(subject),
-        org_id=org_id,
+        # La org sale SOLO del token firmado, jamas del header X-Org-Id
+        # (misma doctrina que las API keys arriba, CWE-639): el header lo
+        # controla el cliente, asi que rotarlo mintia un bucket de cuota
+        # nuevo por request (investigaciones gratis ilimitadas ->
+        # amplificacion de coste upstream) y permitia escribir filas bajo
+        # orgs arbitrarias. user_metadata.default_org_id es el mismo claim
+        # que lee la web (session.ts); sin claim -> org por defecto, que
+        # es ademas lo que la web honesta enviaba (nunca manda el header
+        # porque el claim no esta poblado): cero regresion.
+        org_id=_jwt_org_id(claims) or _default_dev_org_id(),
         email=claims.get("email"),
         roles=tuple(claims.get("app_metadata", {}).get("roles", ["analyst"])),
     )
+
+
+def _jwt_org_id(claims: dict) -> str | None:
+    """Extrae la org vinculada dentro del token decodificado.
+
+    Solo acepta strings no vacios de user_metadata.default_org_id; cualquier
+    otra forma (claim ausente, tipo raro, vacio) devuelve None y el caller
+    cae en la org por defecto - fail closed, nunca en el header.
+    """
+    meta = claims.get("user_metadata")
+    if not isinstance(meta, dict):
+        return None
+    value = meta.get("default_org_id")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
 
 
 def _normalize_org_id(value: str | None) -> str:

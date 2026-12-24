@@ -6,6 +6,11 @@ import httpx
 # Test suite runs without a JWT secret: opt in to dev auth BEFORE the app is
 # imported (get_settings is lru_cached). Production default stays fail-closed.
 os.environ.setdefault("ALLOW_DEV_AUTH", "1")
+# Every TestClient request in the suite shares one process-wide bucket
+# (default 60/min): near the end of a full run the anonymous bucket
+# exhausted and unrelated tests failed with 429. Rate-limit tests build
+# their own Settings, so raising the suite default cannot mask them.
+os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "10000")
 
 from app.core.config import get_settings  # noqa: E402
 

@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     service_rate_limit_per_minute: int = Field(
         default=300, description="Rate limit for X-API-Key service credentials"
     )
+    max_request_body_bytes: int = Field(
+        default=1_048_576,
+        description="Request bodies over this many bytes are rejected with 413 before any handler reads them",
+    )
     watchlist_recheck_ttl_hours: int = Field(
         default=24, description="Watchlist items older than this are lazily re-checked"
     )

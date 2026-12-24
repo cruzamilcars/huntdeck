@@ -340,24 +340,50 @@ def _export_filename(normalized: str, ioc_type: str, format: str) -> str:
     return f"huntdeck-{safe}-{ioc_type}.{format}"
 
 
+def _csv_safe(value: str) -> str:
+    """Neutraliza formula injection (CWE-1236, OWASP CSV Injection).
+
+    Las hojas de calculo evaluan celdas que empiezan con ``=``, ``+``,
+    ``-``, ``@``, tab o CR aunque vayan entre comillas en el CSV (la
+    cita es escapado de formato, no de ejecucion). El prefijo apostrofo
+    es la mitigacion recomendada: Excel/LibreOffice lo muestran literal
+    y el dato se conserva - un telefono ``+14155550101`` es un IOC
+    valido que no debe perder el signo ni volverse formula. Campos
+    numericos/enum (score, severity, type) no empiezan por esos
+    caracteres: para ellos la funcion es identidad.
+    """
+    if value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def _render_csv(result: InvestigationResponse) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["field", "value"])
-    writer.writerow(["ioc.raw", result.ioc.raw])
-    writer.writerow(["ioc.normalized", result.ioc.normalized])
+    writer.writerow(["ioc.raw", _csv_safe(result.ioc.raw)])
+    writer.writerow(["ioc.normalized", _csv_safe(result.ioc.normalized)])
     writer.writerow(["ioc.type", str(result.ioc.type)])
     writer.writerow(["risk.score", str(result.risk.score)])
     writer.writerow(["risk.severity", result.risk.severity])
-    writer.writerow(["sources", ";".join(result.sources)])
-    writer.writerow(["mcp_servers_queried", ";".join(result.mcp_servers_queried)])
+    writer.writerow(["sources", _csv_safe(";".join(result.sources))])
+    writer.writerow(["mcp_servers_queried", _csv_safe(";".join(result.mcp_servers_queried))])
     writer.writerow(["used_byok", str(result.used_byok)])
     writer.writerow(
-        ["mitre_attack", ";".join(item.get("id", "") for item in result.mappings.mitre_attack)]
+        [
+            "mitre_attack",
+            _csv_safe(";".join(item.get("id", "") for item in result.mappings.mitre_attack)),
+        ]
     )
-    writer.writerow(["nist", ";".join(item.get("id", "") for item in result.mappings.nist)])
-    writer.writerow(["iso", ";".join(item.get("id", "") for item in result.mappings.iso)])
-    writer.writerow(["playbooks", ";".join(p.get("title", "") for p in result.playbooks)])
+    writer.writerow(
+        ["nist", _csv_safe(";".join(item.get("id", "") for item in result.mappings.nist))]
+    )
+    writer.writerow(
+        ["iso", _csv_safe(";".join(item.get("id", "") for item in result.mappings.iso))]
+    )
+    writer.writerow(
+        ["playbooks", _csv_safe(";".join(p.get("title", "") for p in result.playbooks))]
+    )
     return buffer.getvalue()
 
 

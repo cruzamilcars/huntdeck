@@ -101,8 +101,22 @@ export async function exportInvestigationPdf(result: InvestigationResponse): Pro
   doc.save(`ioc-${result.ioc.type}.pdf`);
 }
 
+/**
+ * Neutraliza formula injection (CWE-1236, OWASP CSV Injection): las
+ * hojas de calculo evaluan celdas que empiezan con `=`, `+`, `-`, `@`,
+ * tab o CR aunque el CSV las lleve entre comillas (la cita es escapado
+ * de formato, no de ejecucion). El prefijo apostrofo es la mitigacion
+ * recomendada: el dato se conserva literal (`+14155550101` es un IOC
+ * valido; `error.ioc` de un bulk puede traer `=cmd|...` crudo).
+ */
+const CSV_FORMULA_CHARS = "=+-@\t\r";
+
+function csvSafe(value: string): string {
+  return value.length > 0 && CSV_FORMULA_CHARS.includes(value[0]) ? `'${value}` : value;
+}
+
 function escapeCsv(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
+  return `"${csvSafe(value).replaceAll('"', '""')}"`;
 }
 
 /**

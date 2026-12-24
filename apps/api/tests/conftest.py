@@ -11,6 +11,14 @@ os.environ.setdefault("ALLOW_DEV_AUTH", "1")
 # exhausted and unrelated tests failed with 429. Rate-limit tests build
 # their own Settings, so raising the suite default cannot mask them.
 os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "10000")
+# Same class of problem as the rate limit above: every quota-consuming
+# request in the suite (POST investigations, bulk, exports) draws from ONE
+# daily quota (default 10) in the shared store, so as those tests
+# accumulated the last one hit 402 on a full run - a green CI one unit
+# from red. Exhaustion paths are covered with explicit values
+# (test_quota.py daily_free_quota=1, bulk 402 fixture, store-level
+# asserts), so raising the suite default cannot mask them.
+os.environ.setdefault("DAILY_FREE_QUOTA", "1000")
 
 from app.core.config import get_settings  # noqa: E402
 

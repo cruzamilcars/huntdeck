@@ -59,6 +59,47 @@ def test_export_csv_returns_field_value_rows() -> None:
     assert any(line.startswith("risk.severity,") for line in lines)
 
 
+def test_export_csv_neutralizes_formula_injection() -> None:
+    """CWE-1236 (OWASP CSV Injection): un IOC valido con signo inicial
+    debe conservarse literal en el CSV - el prefijo apostrofo impide que
+    la hoja de calculo lo evaluable como formula sin perder el dato."""
+    client = _hermetic_client()
+    try:
+        response = client.get(
+            "/api/v1/investigations/export",
+            params={"ioc": "+1 (415) 555-0101", "format": "csv"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_orchestrator, None)
+
+    assert response.status_code == 200
+    lines = response.text.splitlines()
+    raw = next(line for line in lines if line.startswith("ioc.raw,"))
+    normalized = next(line for line in lines if line.startswith("ioc.normalized,"))
+    assert raw == "ioc.raw,'+1 (415) 555-0101"
+    assert normalized == "ioc.normalized,'+14155550101"
+    # Sin prefijo la celda empezaria por +, evaluable en Excel/LibreOffice.
+    assert ",+14155550101" not in response.text
+
+
+def test_csv_safe_prefixes_every_formula_char() -> None:
+    from app.api.v1.routes.investigations import _csv_safe
+
+    for payload in (
+        "=cmd|'/c calc'!A0",
+        "+14155550101",
+        "-2+3",
+        "@SUM(1+1)",
+        "\tx",
+        "\rx",
+    ):
+        assert _csv_safe(payload) == "'" + payload, payload
+    # Valores normales y vacios pasan intactos (score/enum no cambian).
+    assert _csv_safe("evil.example") == "evil.example"
+    assert _csv_safe("85") == "85"
+    assert _csv_safe("") == ""
+
+
 def test_export_rejects_invalid_ioc_without_quota_side_effect() -> None:
     client = _hermetic_client()
     try:

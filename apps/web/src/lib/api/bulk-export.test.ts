@@ -120,4 +120,24 @@ describe("exportBulkCsv", () => {
     expect(surface.anchor.click).toHaveBeenCalledTimes(1);
     expect(surface.revokeObjectURL).toHaveBeenCalledWith("blob:mock-url");
   });
+
+  it("neutralizes formula injection in cells (CWE-1236)", async () => {
+    const surface = stubDownloadSurface();
+    const bulk = bulkFixture();
+    bulk.errors.push({
+      ioc: "=cmd|'/c calc'!A0",
+      status: 422,
+      detail: "@SUM(1+1)",
+    });
+    exportBulkCsv(bulk);
+
+    const blob = surface.createObjectURL.mock.calls[0][0] as Blob;
+    const csv = await blob.text();
+    // El prefijo apostrofo hace la celda literal en Excel/LibreOffice
+    // sin perder el dato crudo del IOC que fallo el parser.
+    expect(csv).toContain(`"'=cmd|'/c calc'!A0"`);
+    expect(csv).toContain(`"'@SUM(1+1)"`);
+    // Una celda sin signo especial queda intacta.
+    expect(csv).toContain(`"1.2.3.4"`);
+  });
 });

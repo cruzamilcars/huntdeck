@@ -47,6 +47,7 @@ _MOCK_NAMES = (
     "mcp-solana",
     "mcp-etherscan",
     "mcp-cisa-kev",
+    "mcp-first-epss",
 )
 
 # Investigation result cache (see app/services/cache.py). Default backend is an
@@ -67,6 +68,7 @@ def _default_clients() -> dict[str, McpClient]:
     from app.agents.mcp.blockscout import BlockscoutMcpClient
     from app.agents.mcp.cisa_kev import CisaKevMcpClient
     from app.agents.mcp.crtsh import CrtshMcpClient
+    from app.agents.mcp.first_epss import FirstEpssMcpClient
     from app.agents.mcp.dexscreener import DexscreenerMcpClient
     from app.agents.mcp.etherscan import EtherscanMcpClient
     from app.agents.mcp.goplus import GoplusMcpClient
@@ -116,6 +118,7 @@ def _default_clients() -> dict[str, McpClient]:
         "mcp-solana": SolanaMcpClient(),
         "mcp-etherscan": MockMcpClient("mcp-etherscan"),
         "mcp-cisa-kev": CisaKevMcpClient(),
+        "mcp-first-epss": FirstEpssMcpClient(),
     }
     if settings.virustotal_api_key:
         clients["mcp-virustotal"] = VirusTotalMcpClient(api_key=settings.virustotal_api_key)
@@ -297,9 +300,10 @@ class InvestigationOrchestrator:
             case IocType.ENS_NAME:
                 return ["mcp-blockscout"]
             case IocType.CVE:
-                # KEV answers the triage question no other adapter can:
-                # is this CVE exploited in the wild right now?
-                return ["mcp-cisa-kev"]
+                # KEV answers "is this exploited in the wild right now?";
+                # EPSS ranks "how likely is the next one" so a CVE queue
+                # orders by real risk instead of CVSS alone. Both keyless.
+                return ["mcp-cisa-kev", "mcp-first-epss"]
             case IocType.UNKNOWN:
                 return []
 

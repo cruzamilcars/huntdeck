@@ -8,9 +8,9 @@ from fastest to most production-grade:
 2. **Fly.io** — Docker-native, uses the repo's existing images.
 3. **Docker Compose self-host** — full control, behind your own VPN/proxy.
 
-All three paths run the same keyless core: 9 adapters are live without any
+All three paths run the same keyless core: 11 adapters are live without any
 API keys (RDAP, urlscan.io, crt.sh, Social Presence, Blockscout,
-mempool.space, GoPlus, Dexscreener, Solana RPC). Add provider keys later to
+mempool.space, GoPlus, Dexscreener, Solana RPC, CISA KEV, FIRST EPSS). Add provider keys later to
 unlock the rest — see the README configuration table.
 
 ---
@@ -51,7 +51,7 @@ unlock the rest — see the README configuration table.
 Minimum keyless setup:
 
 ```bash
-# None required — 9 adapters are live keyless.
+# None required - 11 adapters are live keyless.
 ```
 
 Recommended baseline:
@@ -67,7 +67,7 @@ INVESTIGATION_RETENTION_DAYS=90                        # 0 disables retention
 curl https://<your-api>.up.railway.app/health          # {"status":"ok"}
 curl -X POST https://<your-api>.up.railway.app/api/v1/investigations \
   -H "Content-Type: application/json" -d '{"ioc":"8.8.8.8"}'
-# → unified tactical JSON; sources include the 9 keyless live providers
+# → unified tactical JSON; sources include the 11 keyless live providers
 ```
 
 From `apps/api` against the deployed env: `python scripts/verify-integrations.py`

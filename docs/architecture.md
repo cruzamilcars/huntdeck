@@ -33,7 +33,8 @@ flowchart LR
     RT -->|quota reserve| ST
 ```
 
-Twelve adapters reales detras del mismo protocolo; los key-gated caen a mocks
+25 adapters reales detras del mismo protocolo (11 siempre activos sin key,
+incluidos CISA KEV y FIRST EPSS); los key-gated caen a mocks
 deterministas hasta configurar su `*_API_KEY`. `GET /api/v1/system/providers`
 reporta el estado real/mock de cada uno.
 
@@ -127,7 +128,7 @@ El backend devuelve un JSON consolidado con estas secciones:
 > `apps/web/src/lib/api/types.ts`. Si el backend agrega un campo,
 > actualizar ambos lados en el mismo commit.
 
-## Proveedores MCP (24 adapters reales)
+## Proveedores MCP (25 adapters reales)
 
 | Provider | IOC cubiertos | Key |
 | --- | --- | --- |
@@ -154,6 +155,7 @@ El backend devuelve un JSON consolidado con estas secciones:
 | `mcp-dexscreener` | ethereum_address (liquidez/trading) | siempre activo (Dexscreener) |
 | `mcp-solana` | solana_address | siempre activo (RPC público) |
 | `mcp-etherscan` | ethereum_address, tx_hash | `ETHERSCAN_API_KEY` |
+| `mcp-first-epss` | cve | siempre activo (EPSS FIRST.org, probabilidad de explotacion a 30 dias) |
 | `mcp-cisa-kev` | cve | siempre activo (feed público CISA KEV) |
 
 Los IOCs web3 cubren wallets (ETH/BTC/SOL), transacciones (`tx_hash`, formato

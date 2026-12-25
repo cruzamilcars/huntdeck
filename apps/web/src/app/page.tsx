@@ -37,6 +37,8 @@ const PROVIDERS = [
   "Dexscreener",
   "Solana RPC",
   "Social Presence",
+  "CISA KEV",
+  "FIRST EPSS",
 ];
 
 const IOC_TYPES = [
@@ -64,8 +66,8 @@ type Feature = {
 const FEATURES: Feature[] = [
   {
     icon: <Radar size={16} />,
-    title: "24 orchestrated sources",
-    body: "One query fans out to 24 threat-intel and on-chain adapters through an MCP-style layer; every result is normalized into a single tactical contract.",
+    title: "25 orchestrated sources",
+    body: "One query fans out to 25 threat-intel and on-chain adapters through an MCP-style layer; every result is normalized into a single tactical contract.",
   },
   {
     icon: <Link2 size={16} />,
@@ -142,7 +144,7 @@ export default function Home() {
           Get the whole picture.
         </h2>
         <p className="mt-4 max-w-2xl text-sm text-[var(--muted)] md:text-base">
-          HuntDeck orchestrates 24 threat-intel and on-chain sources through one
+          HuntDeck orchestrates 25 threat-intel and on-chain sources through one
           MCP-style adapter layer, normalizes the evidence into a single report —
           risk score, reputation, geolocation, relationship graph, community
           intel, MITRE/NIST/ISO mappings and next-step playbooks — and exports it
@@ -163,7 +165,7 @@ export default function Home() {
           </Link>
         </div>
         <p className="mt-4 text-xs uppercase text-[var(--muted)]">
-          No account needed to try - anonymous dev mode runs 10 keyless live sources out of the box.
+          No account needed to try - anonymous dev mode runs 11 keyless live sources out of the box.
         </p>
       </section>
 
@@ -206,7 +208,7 @@ export default function Home() {
           ))}
         </div>
         <p className="mt-3 text-xs uppercase text-[var(--muted)]">
-          10 run keyless and live · 14 activate with your API keys or instances (BYOK)
+          11 run keyless and live · 14 activate with your API keys or instances (BYOK)
         </p>
       </section>
 

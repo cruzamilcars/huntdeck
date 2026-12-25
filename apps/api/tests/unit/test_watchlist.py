@@ -165,6 +165,82 @@ def test_watchlist_recheck_runs_investigation(hermetic_orchestrator) -> None:
     client.delete("/api/v1/watchlist/8.8.8.8")
 
 
+def test_watchlist_recheck_spends_quota(hermetic_orchestrator) -> None:
+    """Recheck is a live investigation, so it must draw daily_free_quota
+    exactly like POST /investigations (it used to reserve nothing: a client
+    looping on the button burned the platform's provider keys for free)."""
+    client = TestClient(app)
+    client.post("/api/v1/watchlist", json={"ioc": "8.8.8.8"})
+
+    recheck = client.post("/api/v1/watchlist/8.8.8.8/recheck")
+    assert recheck.status_code == 200
+
+    quota = recheck.json()["quota"]
+    assert quota["free_queries_used"] >= 1
+    assert quota["bucket"] in {"platform_quota", "byok"}
+    assert quota["daily_free_quota"] >= quota["free_queries_used"]
+
+    client.delete("/api/v1/watchlist/8.8.8.8")
+
+
+def test_watchlist_recheck_returns_402_when_quota_exhausted(hermetic_orchestrator) -> None:
+    """Exhausted quota blocks the recheck with 402 instead of spending
+    upstream anyway (CWE-770, same family as the org-rotation fix #37)."""
+    from types import SimpleNamespace
+
+    from app.domain.quota.service import QuotaDecision, get_quota_service
+
+    client = TestClient(app)
+    client.post("/api/v1/watchlist", json={"ioc": "8.8.8.8"})
+
+    denied = QuotaDecision(
+        allowed=False,
+        used_byok=False,
+        free_queries_used=10,
+        byok_queries_used=0,
+        reason="quota_exhausted",
+    )
+    app.dependency_overrides[get_quota_service] = lambda: SimpleNamespace(
+        reserve=lambda *args, **kwargs: denied
+    )
+    try:
+        recheck = client.post("/api/v1/watchlist/8.8.8.8/recheck")
+        assert recheck.status_code == 402
+        assert "quota" in recheck.json()["detail"].lower()
+    finally:
+        app.dependency_overrides.pop(get_quota_service, None)
+        client.delete("/api/v1/watchlist/8.8.8.8")
+
+
+def test_watchlist_recheck_unknown_ioc_costs_no_quota(hermetic_orchestrator) -> None:
+    """The item is resolved before the reservation, so a 404 still spends
+    nothing (mirrors the invalid-IOC guard on POST /investigations)."""
+    from types import SimpleNamespace
+
+    from app.domain.quota.service import QuotaDecision, get_quota_service
+
+    calls: list[object] = []
+    allowed = QuotaDecision(
+        allowed=True,
+        used_byok=False,
+        free_queries_used=1,
+        byok_queries_used=0,
+        reason="platform_quota",
+    )
+
+    def reserve(*args, **kwargs):
+        calls.append(args)
+        return allowed
+
+    app.dependency_overrides[get_quota_service] = lambda: SimpleNamespace(reserve=reserve)
+    try:
+        response = TestClient(app).post("/api/v1/watchlist/1.2.3.4/recheck")
+        assert response.status_code == 404
+        assert calls == []
+    finally:
+        app.dependency_overrides.pop(get_quota_service, None)
+
+
 def test_supabase_watchlist_upsert_and_remove() -> None:
     calls: list[tuple[str, str, str]] = []
 

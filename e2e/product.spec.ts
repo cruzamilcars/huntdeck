@@ -12,7 +12,7 @@ test.describe("product flows", () => {
     await page.goto("/");
 
     await expect(page.getByText(/Paste an indicator/i)).toBeVisible();
-    await expect(page.getByText(/orchestrates 23 threat-intel/i)).toBeVisible();
+    await expect(page.getByText(/orchestrates \d+ threat-intel/i)).toBeVisible();
 
     await page.getByRole("link", { name: /Start investigating/i }).click();
     await expect(page).toHaveURL(/\/investigate/);

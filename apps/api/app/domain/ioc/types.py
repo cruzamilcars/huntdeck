@@ -19,6 +19,7 @@ class IocType(StrEnum):
     SOLANA_ADDRESS = "solana_address"
     TX_HASH = "tx_hash"
     ENS_NAME = "ens_name"
+    CVE = "cve"
     UNKNOWN = "unknown"
 
 

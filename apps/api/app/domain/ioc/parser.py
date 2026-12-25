@@ -13,6 +13,9 @@ PHONE_RE = re.compile(r"^\+?[1-9][0-9 .()\-]{7,24}$")
 IPV4_SHAPE_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?!-)(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,63}$")
 SOCIAL_AT_RE = re.compile(r"^@[A-Za-z0-9_.-]{1,30}$")
+# Vulnerability identifiers as pasted from advisories, CISA alerts and TIPs.
+# Shape per CVE numbering policy: 4-digit year, 4-7 digit sequence.
+CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.IGNORECASE)
 
 # Web3 indicators.
 ETHEREUM_ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
@@ -74,6 +77,11 @@ def parse_ioc(value: str) -> ParsedIoc:
     # Refang defanged pastes; `raw` keeps the analyst's original input.
     fang = _refang(raw)
     normalized = fang
+
+    # CVE before the generic checks: the shape cannot collide with hashes,
+    # IPs or domains, and the only normalization is uppercase.
+    if CVE_RE.fullmatch(fang):
+        return ParsedIoc(raw=raw, normalized=fang.upper(), type=IocType.CVE)
 
     hash_type = _parse_hash(fang)
     if hash_type != IocType.UNKNOWN:

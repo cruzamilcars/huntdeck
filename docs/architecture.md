@@ -127,7 +127,7 @@ El backend devuelve un JSON consolidado con estas secciones:
 > `apps/web/src/lib/api/types.ts`. Si el backend agrega un campo,
 > actualizar ambos lados en el mismo commit.
 
-## Proveedores MCP (23 adapters reales)
+## Proveedores MCP (24 adapters reales)
 
 | Provider | IOC cubiertos | Key |
 | --- | --- | --- |
@@ -154,6 +154,7 @@ El backend devuelve un JSON consolidado con estas secciones:
 | `mcp-dexscreener` | ethereum_address (liquidez/trading) | siempre activo (Dexscreener) |
 | `mcp-solana` | solana_address | siempre activo (RPC público) |
 | `mcp-etherscan` | ethereum_address, tx_hash | `ETHERSCAN_API_KEY` |
+| `mcp-cisa-kev` | cve | siempre activo (feed público CISA KEV) |
 
 Los IOCs web3 cubren wallets (ETH/BTC/SOL), transacciones (`tx_hash`, formato
 EVM `0x` + 64 hex) y nombres ENS (resueltos vía Blockscout). Los adapters

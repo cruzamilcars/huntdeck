@@ -33,6 +33,7 @@ _PROVIDER_NAMES = [
     "mcp-dexscreener",
     "mcp-mempoolspace",
     "mcp-solana",
+    "mcp-cisa-kev",
 ]
 
 
@@ -188,6 +189,14 @@ async def test_ens_name_route_uses_blockscout() -> None:
     assert response.ioc.type == IocType.ENS_NAME
     assert response.mcp_servers_queried == ["mcp-blockscout"]
     assert response.playbooks[0]["title"] == "ENS name attribution"
+
+
+async def test_cve_route_uses_cisa_kev() -> None:
+    response = await _mock_orchestrator().investigate("CVE-2021-44228")
+
+    assert response.ioc.type == IocType.CVE
+    assert response.mcp_servers_queried == ["mcp-cisa-kev"]
+    assert response.ioc.normalized == "CVE-2021-44228"
 
 
 async def test_crypto_risk_escalates_with_mappings() -> None:

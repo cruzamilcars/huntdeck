@@ -414,7 +414,8 @@ def _stix_pattern(ioc_type: str, normalized: str) -> str:
     """Map a HuntDeck IOC to a STIX 2.1 indicator pattern.
 
     Core SCOs use the standard STIX 2.1 objects (ipv4-addr, ipv6-addr,
-    domain-name, url, file hashes, email-addr). Wallet / transaction types use
+    domain-name, url, file hashes, email-addr, vulnerability). Wallet /
+    transaction types use
     the OpenCTI ``cryptocurrency-wallet`` / ``cryptocurrency-transaction``
     extension objects (see OpenCTI data model docs); phone / social / ENS fall
     back to ``user-account:account_login`` — the closest core SCO — so the
@@ -439,6 +440,10 @@ def _stix_pattern(ioc_type: str, normalized: str) -> str:
             return f"[file:hashes.'SHA-256'='{escaped}']"
         case "email":
             return f"[email-addr:value='{escaped}']"
+        case "cve":
+            # Core SCO: vulnerability.name carries the CVE id (STIX 2.1);
+            # SIEMs (MISP/OpenCTI) index it as a vulnerability object.
+            return f"[vulnerability:name='{escaped}']"
         case "phone" | "social_handle" | "ens_name":
             login = escaped.split("/", 1)[-1] if "/" in escaped else escaped
             return f"[user-account:account_login='{login}']"

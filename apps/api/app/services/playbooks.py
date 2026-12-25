@@ -472,6 +472,7 @@ def _escalation_playbook(ioc_type: IocType) -> dict[str, Any]:
         IocType.SOLANA_ADDRESS: "wallet address",
         IocType.TX_HASH: "transaction",
         IocType.ENS_NAME: "ENS name",
+        IocType.CVE: "CVE",
     }.get(ioc_type, "IOC")
     return {
         "title": "High-risk escalation",

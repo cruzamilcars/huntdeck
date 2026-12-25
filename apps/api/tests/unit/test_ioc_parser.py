@@ -67,6 +67,9 @@ from app.domain.ioc.types import IocType
             "0x9c9891ec9e8b4d1f9c9891ec9e8b4d1f9c9891ec9e8b4d1f9c9891ec9e8b4d1f",
         ),
         ("Vitalik.eth", IocType.ENS_NAME, "vitalik.eth"),
+        ("CVE-2021-44228", IocType.CVE, "CVE-2021-44228"),
+        ("cve-2024-12345", IocType.CVE, "CVE-2024-12345"),
+        ("CVE-2024-1234567", IocType.CVE, "CVE-2024-1234567"),
     ],
 )
 def test_parse_supported_iocs(value: str, expected_type: IocType, expected_normalized: str) -> None:
@@ -88,6 +91,9 @@ def test_parse_supported_iocs(value: str, expected_type: IocType, expected_norma
         "0x1234",
         "0x" + "1" * 65,
         "So11111111111111111111111",
+        "CVE-24-1234",
+        "CVE-2024-123",
+        "CVE-2024-12345678",
     ],
 )
 def test_parse_unknown_iocs(value: str) -> None:

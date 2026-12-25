@@ -46,6 +46,7 @@ _MOCK_NAMES = (
     "mcp-dexscreener",
     "mcp-solana",
     "mcp-etherscan",
+    "mcp-cisa-kev",
 )
 
 # Investigation result cache (see app/services/cache.py). Default backend is an
@@ -64,6 +65,7 @@ _CACHE_MAX_ENTRIES = 256
 def _default_clients() -> dict[str, McpClient]:
     from app.agents.mcp.abuseipdb import AbuseIpdbMcpClient
     from app.agents.mcp.blockscout import BlockscoutMcpClient
+    from app.agents.mcp.cisa_kev import CisaKevMcpClient
     from app.agents.mcp.crtsh import CrtshMcpClient
     from app.agents.mcp.dexscreener import DexscreenerMcpClient
     from app.agents.mcp.etherscan import EtherscanMcpClient
@@ -113,6 +115,7 @@ def _default_clients() -> dict[str, McpClient]:
         "mcp-dexscreener": DexscreenerMcpClient(),
         "mcp-solana": SolanaMcpClient(),
         "mcp-etherscan": MockMcpClient("mcp-etherscan"),
+        "mcp-cisa-kev": CisaKevMcpClient(),
     }
     if settings.virustotal_api_key:
         clients["mcp-virustotal"] = VirusTotalMcpClient(api_key=settings.virustotal_api_key)
@@ -293,6 +296,10 @@ class InvestigationOrchestrator:
                 return ["mcp-etherscan", "mcp-blockscout"]
             case IocType.ENS_NAME:
                 return ["mcp-blockscout"]
+            case IocType.CVE:
+                # KEV answers the triage question no other adapter can:
+                # is this CVE exploited in the wild right now?
+                return ["mcp-cisa-kev"]
             case IocType.UNKNOWN:
                 return []
 
@@ -679,6 +686,23 @@ _ATTACK_MAPPINGS: dict[IocType, list[tuple[str, str, str]]] = {
             "T1566.002",
             "Phishing: Spearphishing Link",
             "Fraudulent ENS names are used in phishing and wallet drains.",
+        ),
+    ],
+    IocType.CVE: [
+        (
+            "T1190",
+            "Exploit Public-Facing Application",
+            "A known-exploited CVE may be leveraged against exposed services.",
+        ),
+        (
+            "T1068",
+            "Exploitation for Privilege Escalation",
+            "Unpatched vulnerabilities are a common privilege-escalation path.",
+        ),
+        (
+            "T1210",
+            "Exploitation of Remote Services",
+            "Remote-service exploits spread laterally once inside the perimeter.",
         ),
     ],
     IocType.UNKNOWN: [

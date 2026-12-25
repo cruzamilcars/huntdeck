@@ -43,6 +43,8 @@ ALWAYS_LIVE = {
     "mcp-goplus",
     "mcp-dexscreener",
     "mcp-solana",
+    "mcp-cisa-kev",
+    "mcp-first-epss",
 }
 
 

@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Tactical terminal for IOC investigation: paste an indicator, get one normalized report in seconds.**
-HuntDeck orchestrates 24 threat-intel and on-chain MCP providers behind a
+HuntDeck orchestrates 25 threat-intel and on-chain MCP providers behind a
 single FastAPI contract — risk score, MITRE ATT&CK / NIST / ISO mappings,
 analyst playbooks, relationship graph, TXT/CSV/STIX export — with a Next.js
 console, daily freemium quota, Supabase auth, and BYOK.
@@ -21,14 +21,15 @@ next — with your own keys, locally, never sending data anywhere else.
 
 ## Key features
 
-- **24 real provider adapters** (verified in `apps/api/app/agents/mcp/`):
+- **25 real provider adapters** (verified in `apps/api/app/agents/mcp/`):
   VirusTotal, Shodan, AbuseIPDB, RDAP, urlscan.io, HIBP, OpenCNAM, AlienVault
   OTX, GreyNoise, URLhaus, IntelX, Hunter.io, crt.sh, ThreatFox, MISP,
   OpenCTI, Etherscan, Blockscout, mempool.space, GoPlus Security,
-  Dexscreener, Solana RPC, Social Presence, CISA KEV. Keyed providers fall
-  back to deterministic mocks when their env var is unset; **ten are live
-  with no key at all** (RDAP, urlscan anonymous, Social Presence, crt.sh,
-  Blockscout, mempool.space, GoPlus, Dexscreener, Solana RPC, CISA KEV).
+  Dexscreener, Solana RPC, Social Presence, CISA KEV, FIRST EPSS. Keyed
+  providers fall back to deterministic mocks when their env var is unset;
+  **eleven are live with no key at all** (RDAP, urlscan anonymous, Social
+  Presence, crt.sh, Blockscout, mempool.space, GoPlus, Dexscreener, Solana
+  RPC, CISA KEV, FIRST EPSS).
 - **One IOC parser** - IPv4/IPv6, domain, URL, MD5/SHA-1/SHA-256, email,
   phone, social handle, CVE IDs, EVM/Bitcoin/Solana wallets, tx hashes,
   ENS names.
@@ -60,7 +61,7 @@ flowchart LR
     W[Next.js console<br/>apps/web] -->|JWT / X-API-Key| A[FastAPI<br/>apps/api]
     A --> P[IOC parser<br/>domain/ioc]
     A --> O[Orchestrator<br/>quota + cache]
-    O --> M[MCP adapter layer<br/>24 providers]
+    O --> M[MCP adapter layer<br/>25 providers]
     M --> S[(SQLite / Supabase)]
     O --> J[Normalized tactical JSON<br/>risk · modules · mappings]
     J --> E[TXT / CSV / STIX / PDF]

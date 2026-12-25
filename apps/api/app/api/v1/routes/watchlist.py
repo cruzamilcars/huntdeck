@@ -1,13 +1,13 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.core.config import Settings, get_settings
 from app.core.security import CurrentUser, get_current_user
 from app.domain.ioc.parser import parse_ioc
 from app.domain.ioc.types import IocType
-from app.domain.quota.service import get_quota_store
+from app.domain.quota.service import QuotaDecision, get_quota_service, get_quota_store
 from app.schemas.investigation import InvestigationResponse
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
 from app.services.webhooks import maybe_notify_drift
@@ -16,6 +16,29 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
+_QUOTA_EXHAUSTED_DETAIL = "Daily free quota exhausted. Configure BYOK to continue."
+
+
+def _quota_metadata(decision: QuotaDecision, settings: Settings, source: str) -> dict:
+    """The ``quota`` payload the other routes persist, plus the spend audit.
+
+    ``reason`` keeps the route name - that is the contract this module
+    already exposed (``watchlist_recheck`` / ``watchlist_auto_recheck``) -
+    while ``bucket`` carries which allowance paid (``platform_quota`` /
+    ``byok``) exactly like every other route reports it in ``reason``.
+    """
+    return {
+        "reason": source,
+        "bucket": decision.reason,
+        "free_queries_used": decision.free_queries_used,
+        "byok_queries_used": decision.byok_queries_used,
+        "daily_free_quota": settings.daily_free_quota,
+    }
+
+
+def _byok_providers(header: str | None) -> set[str]:
+    return {provider.strip() for provider in (header or "").split(",") if provider.strip()}
+
 
 @router.get("", response_model=list[dict])
 async def list_watchlist(
@@ -23,6 +46,8 @@ async def list_watchlist(
     store=Depends(get_quota_store),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
     settings: Settings = Depends(get_settings),
+    quota_service=Depends(get_quota_service),
+    x_byok_providers: str | None = Header(default=None),
     recheck_ttl_hours: int | None = Query(default=None, ge=0, le=720),
     recheck_max: int | None = Query(default=None, ge=0, le=10),
 ) -> list[dict]:
@@ -33,6 +58,12 @@ async def list_watchlist(
     most ``recheck_max`` (default ``WATCHLIST_RECHECK_MAX``) per call so a
     single request can never exhaust quota. Set ``recheck_max=0`` for a
     read-only listing.
+
+    Every refresh is a live investigation against the platform's provider
+    keys, so it reserves ``daily_free_quota`` exactly like
+    ``POST /investigations`` (a polling console used to get free, uncapped
+    upstream spend from a GET). Exhausted quota never fails the listing:
+    the items are still returned, the refresh loop just stops.
     """
     items = store.list_watch_items(user)
     ttl = settings.watchlist_recheck_ttl_hours if recheck_ttl_hours is None else recheck_ttl_hours
@@ -44,15 +75,19 @@ async def list_watchlist(
     stale = [item for item in items if _checked_before(item.get("last_checked_at"), cutoff)]
     stale.sort(key=lambda item: item.get("last_checked_at") or "")
 
+    byok = _byok_providers(x_byok_providers)
     refreshed = 0
     for item in stale:
         if refreshed >= budget:
             break
+        decision = quota_service.reserve(user, settings.daily_free_quota, byok)
+        if not decision.allowed:
+            break
         try:
             result = await orchestrator.investigate(
                 item["raw_ioc"],
-                used_byok=False,
-                quota={"reason": "watchlist_auto_recheck"},
+                used_byok=decision.used_byok,
+                quota=_quota_metadata(decision, settings, "watchlist_auto_recheck"),
             )
             store.touch_watch_item(
                 user, item["normalized_ioc"], result.risk.score, result.risk.severity
@@ -140,6 +175,8 @@ async def recheck_watch_item(
     store=Depends(get_quota_store),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
     settings: Settings = Depends(get_settings),
+    quota_service=Depends(get_quota_service),
+    x_byok_providers: str | None = Header(default=None),
 ) -> InvestigationResponse:
     items = store.list_watch_items(user)
     target = next((item for item in items if item["normalized_ioc"] == normalized_ioc), None)
@@ -149,10 +186,24 @@ async def recheck_watch_item(
             detail="Watch item not found.",
         )
 
+    # Same quota semantics as POST /investigations: the button was a live
+    # investigation that never touched daily_free_quota, so a client looping
+    # on it burned the platform's provider keys for free (CWE-770, the same
+    # cost-amplification family as the org-rotation fix in #37). The item is
+    # resolved first, so a 404 still costs no quota.
+    decision = quota_service.reserve(
+        user, settings.daily_free_quota, _byok_providers(x_byok_providers)
+    )
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=_QUOTA_EXHAUSTED_DETAIL,
+        )
+
     result = await orchestrator.investigate(
         target["raw_ioc"],
-        used_byok=False,
-        quota={"reason": "watchlist_recheck"},
+        used_byok=decision.used_byok,
+        quota=_quota_metadata(decision, settings, "watchlist_recheck"),
     )
     try:
         store.touch_watch_item(user, normalized_ioc, result.risk.score, result.risk.severity)

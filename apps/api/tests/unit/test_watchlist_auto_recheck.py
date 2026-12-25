@@ -87,6 +87,35 @@ def test_fresh_items_are_not_rechecked(watch_env) -> None:
     assert fake.calls == []
 
 
+def test_auto_recheck_stops_when_quota_exhausted(watch_env) -> None:
+    """A GET must never fail on quota, but it also must not keep spending
+    the platform's provider keys for free once daily_free_quota is gone."""
+    from types import SimpleNamespace
+
+    from app.domain.quota.service import QuotaDecision, get_quota_service
+
+    store, user, fake, client = watch_env
+    store.add_watch_item(user, parse_ioc("8.8.8.8"))
+    store.add_watch_item(user, parse_ioc("example.com"))
+
+    denied = QuotaDecision(
+        allowed=False,
+        used_byok=False,
+        free_queries_used=10,
+        byok_queries_used=0,
+        reason="quota_exhausted",
+    )
+    app.dependency_overrides[get_quota_service] = lambda: SimpleNamespace(
+        reserve=lambda *args, **kwargs: denied
+    )
+
+    response = client.get("/api/v1/watchlist")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2  # listing survives, refresh loop stops
+    assert fake.calls == []
+
+
 def test_settings_defaults_apply_when_params_absent(watch_env, monkeypatch) -> None:
     """WATCHLIST_RECHECK_* settings drive the route when query params are omitted."""
     from app.main import app as root_app

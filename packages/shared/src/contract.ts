@@ -25,6 +25,7 @@ export type IocType =
   | "solana_address"
   | "tx_hash"
   | "ens_name"
+  | "cve"
   | "unknown";
 
 /** IOC types whose evidence is primarily on-chain (wallets, txs, ENS). */

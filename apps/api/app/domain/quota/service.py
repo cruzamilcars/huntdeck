@@ -94,21 +94,19 @@ def _build_quota_service():
     import logging
 
     from app.core.config import get_settings
-    from app.infrastructure.store import SqliteStore
+    from app.infrastructure.factory import build_store
     from app.infrastructure.supabase_store import SupabaseStore
 
     log = logging.getLogger(__name__)
     settings = get_settings()
 
-    supabase_key = settings.supabase_service_role_key or settings.supabase_secret_key
-    if settings.supabase_url and supabase_key:
-        store = SupabaseStore(
-            url=settings.supabase_url,
-            service_role_key=supabase_key,
-        )
+    # La seleccion del store vive en la factory: auth, cuota y CLI deben
+    # hablar con el MISMO store (claves creadas en uno y verificadas en
+    # otro son invalidas en silencio).
+    store = build_store()
+    if isinstance(store, SupabaseStore):
         log.info("Quota store: Supabase (PostgREST, service role)")
     else:
-        store = SqliteStore(settings.database_path)
         log.info(
             "Quota store: local SQLite (%s). Set SUPABASE_URL and "
             "SUPABASE_SECRET_KEY to switch to Supabase persistence.",

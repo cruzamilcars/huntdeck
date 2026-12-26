@@ -156,6 +156,89 @@ class SupabaseStore:
             return set()
         return {str(row["provider"]) for row in response.json() if row.get("provider")}
 
+    # --- service API keys ----------------------------------------------------
+    #
+    # Espejo de SqliteStore.create/list/revoke/verify_api_key sobre la tabla
+    # public.service_api_keys (supabase/migrations/013_service_api_keys.sql).
+    # Sin estos metodos, con SUPABASE_URL activo, get_quota_store() devolvia
+    # un SupabaseStore sin verify_api_key y CADA request con X-API-Key (REST)
+    # o Bearer de servicio (MCP) explotaba en AttributeError -> 500: la
+    # autenticacion de servicio estaba rota en el unico modo de produccion.
+
+    def create_api_key(
+        self, name: str, org_id: str, key_hash: str, expires_at: str | None = None
+    ) -> int:
+        row: dict[str, Any] = {"name": name, "key_hash": key_hash, "org_id": org_id}
+        if expires_at:
+            row["expires_at"] = expires_at
+        response = self._client.post(
+            "/service_api_keys",
+            json=row,
+            headers={"Prefer": "return=representation"},
+        )
+        response.raise_for_status()
+        return int(response.json()[0]["id"])
+
+    def list_api_keys(self) -> list[dict]:
+        response = self._client.get(
+            "/service_api_keys",
+            params={
+                "select": "id,name,org_id,created_at,last_used_at,enabled,expires_at",
+                "order": "created_at.desc",
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def revoke_api_key(self, key_id: int) -> bool:
+        # enabled=eq.true en el filtro: revocar dos veces no cuenta como
+        # exito (paridad con el rowcount de SQLite).
+        response = self._client.patch(
+            "/service_api_keys",
+            params={"id": f"eq.{key_id}", "enabled": "eq.true"},
+            json={"enabled": False},
+            headers={"Prefer": "return=representation"},
+        )
+        response.raise_for_status()
+        return len(response.json()) > 0
+
+    def verify_api_key(self, key_hash: str) -> str | None:
+        """Return the org_id bound to the key, or None when invalid/expired.
+
+        Fail closed igual que SqliteStore: habilitada + sin expirar, con el
+        filtro de caducidad corriendo SERVER-SIDE (mismo patron or=(is.null,
+        gt.now) que list_byok_providers) en vez de parsear timestamps en el
+        cliente. Un store inaccesible (PostgREST caido, migracion 013 sin
+        aplicar) devuelve None: 401 honesto, nunca un 500 por la via de
+        autenticacion.
+        """
+        params = {
+            "select": "org_id",
+            "key_hash": f"eq.{key_hash}",
+            "enabled": "eq.true",
+            "or": f"(expires_at.is.null,expires_at.gt.{datetime.now(UTC).isoformat()})",
+        }
+        try:
+            response = self._client.get("/service_api_keys", params=params)
+            response.raise_for_status()
+        except (httpx.HTTPStatusError, httpx.RequestError):
+            return None
+        rows = response.json()
+        if not rows:
+            return None
+        # last_used_at es telemetria: si el PATCH falla, la autenticacion
+        # no se cae por ello.
+        try:
+            self._client.patch(
+                "/service_api_keys",
+                params={"key_hash": f"eq.{key_hash}"},
+                json={"last_used_at": datetime.now(UTC).isoformat()},
+                headers={"Prefer": "return=minimal"},
+            )
+        except (httpx.HTTPStatusError, httpx.RequestError):
+            pass
+        return str(rows[0]["org_id"])
+
     # --- investigations ------------------------------------------------------
 
     def save_investigation(self, user: CurrentUser, result: InvestigationResponse) -> None:

@@ -1,8 +1,10 @@
 """Service API key management CLI.
 
 Generate, list and revoke service API keys for the API. Keys are stored
-hashed (SHA-256) in the local durable store; the plaintext is printed exactly
-once at creation time.
+hashed (SHA-256) in the configured durable store (Supabase in production,
+local SQLite otherwise — same selection as the API auth path, so a key
+created here is the one the API verifies); the plaintext is printed
+exactly once at creation time.
 
 Usage:
     python -m app.cli apikey create --name ci-bot --org o1
@@ -14,13 +16,12 @@ import argparse
 import secrets
 import sys
 
-from app.core.config import get_settings
 from app.core.security import hash_api_key
-from app.infrastructure.store import SqliteStore
+from app.infrastructure.factory import build_store
 
 
-def _store() -> SqliteStore:
-    return SqliteStore(get_settings().database_path)
+def _store():
+    return build_store()
 
 
 def cmd_create(args: argparse.Namespace) -> int:
@@ -65,7 +66,11 @@ def main() -> int:
 
     create_parser = key_subparsers.add_parser("create", help="create a new service API key")
     create_parser.add_argument("--name", required=True, help="key label, e.g. ci-bot")
-    create_parser.add_argument("--org", default="dev-org", help="org id the key is bound to")
+    create_parser.add_argument(
+        "--org",
+        default="dev-org",
+        help="org id the key is bound to (must be a UUID when SUPABASE_URL is set)",
+    )
     create_parser.set_defaults(handler=cmd_create)
 
     key_subparsers.add_parser("list", help="list service API keys").set_defaults(handler=cmd_list)

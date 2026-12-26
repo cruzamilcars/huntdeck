@@ -136,6 +136,12 @@ class SqliteStore:
         daily_free_quota: int,
         byok_providers: set[str],
     ) -> tuple[bool, bool, int, int, str]:
+        # El header X-BYOK-Providers lo declara el cliente: solo cuentan
+        # las claves que el usuario tiene registradas. Aqui el registro
+        # siempre es vacio (BYOK vive en Supabase Vault, ADR 0001), asi
+        # que la rama BYOK queda inalcanzable en local en vez de abrir
+        # cuota ilimitada con un string inventado (CWE-770).
+        byok_providers = byok_providers & self.list_byok_providers(user)
         row_key = (user.org_id, user.user_id, usage_date.isoformat())
         with self._lock:
             free, byok = self._get_usage(row_key)
@@ -148,6 +154,17 @@ class SqliteStore:
                 self._set_usage(row_key, free, byok)
                 return True, True, free, byok, "byok"
             return False, False, free, byok, "quota_exhausted"
+
+    def list_byok_providers(self, user: CurrentUser) -> set[str]:
+        """Proveedores BYOK registrados por este usuario (siempre vacio).
+
+        El almacen local no guarda claves BYOK: viven en Supabase Vault con
+        referencias en ``public.user_api_keys`` (ADR 0001), tablas que no
+        existen aqui. Devolver el conjunto vacio es fail-closed: el header
+        ``X-BYOK-Providers`` lo controla el cliente y por si solo nunca
+        debe desbloquear la cuota diaria (CWE-770).
+        """
+        return set()
 
     def _get_usage(self, row_key: tuple[str, str, str]) -> tuple[int, int]:
         row = self._connection.execute(

@@ -37,6 +37,25 @@ def test_quota_persists_across_store_instances(tmp_path) -> None:
     assert third == (False, False, 2, 0, "quota_exhausted")
 
 
+def test_byok_header_alone_never_unblocks_exhausted_quota(tmp_path) -> None:
+    """CWE-770: el header X-BYOK-Providers no puede abrir la cuota solo.
+
+    El header lo controla el cliente; sin un registro de claves BYOK que
+    validarlo, declarar cualquier string desbloqueaba investigaciones
+    ilimitadas tras agotar la cuota diaria, fan-out incluido sobre las
+    claves de la plataforma. El registro local siempre es vacio, asi que
+    la cuota agotada sigue bloqueada (fail closed).
+    """
+    store = SqliteStore(str(tmp_path / "byok.db"))
+    user = CurrentUser(user_id="u1", org_id="o1")
+
+    store.reserve_usage(user, date(2026, 1, 1), 1, set())
+    decision = store.reserve_usage(user, date(2026, 1, 1), 1, {"virustotal"})
+
+    assert store.list_byok_providers(user) == set()
+    assert decision == (False, False, 1, 0, "quota_exhausted")
+
+
 def test_history_saves_and_lists_latest_first(tmp_path) -> None:
     store = SqliteStore(str(tmp_path / "history.db"))
     user = CurrentUser(user_id="u1", org_id="o1")

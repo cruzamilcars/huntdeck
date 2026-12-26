@@ -211,3 +211,98 @@ def test_supabase_errors_raise_http_error() -> None:
 
     with pytest.raises(httpx.HTTPStatusError):
         store.reserve_usage(user, date(2026, 1, 1), 10, set())
+
+
+# --- service API keys --------------------------------------------------------
+
+
+def test_verify_api_key_returns_org_and_touches_last_used() -> None:
+    """Paridad con SqliteStore.verify_api_key: org desde el binding,
+    caducidad filtrada SERVER-SIDE y last_used_at actualizado."""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            seen["get"] = dict(request.url.params)
+            return httpx.Response(200, json=[{"org_id": "o1"}])
+        seen["patch"] = (dict(request.url.params), json.loads(request.read().decode()))
+        return httpx.Response(204)
+
+    store = store_with(handler)
+    assert store.verify_api_key("deadbeef") == "o1"
+
+    assert seen["get"]["key_hash"] == "eq.deadbeef"
+    assert seen["get"]["enabled"] == "eq.true"
+    # Expirar en el servidor: una clave vencida ni siquiera se devuelve.
+    assert seen["get"]["or"].startswith("(expires_at.is.null,expires_at.gt.")
+    assert seen["patch"][0]["key_hash"] == "eq.deadbeef"
+    assert "last_used_at" in seen["patch"][1]
+
+
+def test_verify_api_key_fails_closed_missing_disabled_or_unreachable() -> None:
+    """None en los 4 casos: inexistente, deshabilitada, PostgREST caido o
+    migracion 013 sin aplicar (404). Nunca excepcion: por la via de
+    autenticacion eso es un 500, no un 401."""
+
+    def missing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"code": "42P01", "message": "relation does not exist"})
+
+    assert store_with(missing).verify_api_key("nope") is None
+    assert store_with(unreachable).verify_api_key("nope") is None
+
+
+def test_api_key_crud_over_postgrest() -> None:
+    posts: list[dict] = []
+    gets: list[dict] = []
+    patches: list[tuple[dict, dict]] = []
+    state = {"enabled": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            payload = json.loads(request.read().decode())
+            posts.append(payload)
+            return httpx.Response(201, json=[{"id": 7, **payload}])
+        if request.method == "PATCH":
+            payload = json.loads(request.read().decode())
+            patches.append((dict(request.url.params), payload))
+            # PostgREST aplica el filtro: solo devuelve fila si la clave
+            # sigue habilitada (asi la segunda revocacion no afecta filas).
+            if request.url.params.get("enabled") == "eq.true" and state["enabled"]:
+                state["enabled"] = False
+                return httpx.Response(200, json=[{"id": 7}])
+            return httpx.Response(200, json=[])
+        gets.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": 7,
+                    "name": "ci-bot",
+                    "org_id": "o1",
+                    "created_at": "2026-12-26T00:00:00+00:00",
+                    "last_used_at": None,
+                    "enabled": True,
+                    "expires_at": None,
+                }
+            ],
+        )
+
+    store = store_with(handler)
+    assert store.create_api_key("ci-bot", "o1", "hash", expires_at=None) == 7
+    rows = store.list_api_keys()
+    assert rows[0]["name"] == "ci-bot" and rows[0]["enabled"] is True
+    assert store.revoke_api_key(7) is True
+    assert store.revoke_api_key(7) is False  # ya revocada: sin filas afectadas
+
+    assert posts[0] == {"name": "ci-bot", "key_hash": "hash", "org_id": "o1"}
+    assert "expires_at" not in posts[0]  # None no viaja: default de la tabla
+    assert gets[0]["order"] == "created_at.desc"
+    assert "expires_at" in gets[0]["select"] and "last_used_at" in gets[0]["select"]
+    # Filtro enabled=eq.true + Prefer return=representation: solo la primera
+    # revocacion afecta filas.
+    assert patches[0][0] == {"id": "eq.7", "enabled": "eq.true"}
+    assert patches[0][1] == {"enabled": False}
+    assert patches[1][0] == {"id": "eq.7", "enabled": "eq.true"}

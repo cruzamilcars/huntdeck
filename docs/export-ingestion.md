@@ -54,8 +54,10 @@ curl -s "$API/api/v1/investigations/export?ioc=hxxp%3A%2F%2Fevil.com%2Fpayload&f
 
 Quota note: **every export call runs a full investigation and consumes one
 quota unit** — `402 Daily free quota exhausted` when the free pool is empty
-unless BYOK providers are supplied (`X-BYOK-Providers` header). Malformed
-IOCs are rejected with `422` without consuming quota.
+unless BYOK providers are supplied (`X-BYOK-Providers` header) **and the
+caller has a live BYOK key registered for each declared provider** (the
+header alone never unlocks the cap; unregistered or unknown names are
+ignored). Malformed IOCs are rejected with `422` without consuming quota.
 
 ## SIEM recipes
 

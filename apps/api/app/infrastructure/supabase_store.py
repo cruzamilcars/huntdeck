@@ -101,6 +101,13 @@ class SupabaseStore:
         daily_free_quota: int,
         byok_providers: set[str],
     ) -> tuple[bool, bool, int, int, str]:
+        # El header X-BYOK-Providers lo declara el cliente: sin validarlo
+        # contra user_api_keys, agotada la cuota cualquier string del
+        # header seguia desbloqueando investigaciones ilimitadas sobre
+        # las claves de la plataforma (CWE-770). Solo las claves
+        # declaradas Y registradas viajan al RPC; vacio = sin BYOK.
+        if byok_providers:
+            byok_providers = byok_providers & self.list_byok_providers(user)
         payload = {
             "p_org_id": user.org_id,
             "p_user_id": user.user_id,
@@ -121,6 +128,33 @@ class SupabaseStore:
             int(row["byok_queries_used"]),
             str(row["reason"]),
         )
+
+    def list_byok_providers(self, user: CurrentUser) -> set[str]:
+        """Proveedores con una clave BYOK activa registrada por el usuario.
+
+        Es la validacion del header ``X-BYOK-Providers``: sin comprobar el
+        registro, cualquier caller agotada su cuota diaria declaraba
+        cualquier string en el header y seguia investigando sin techo con
+        las claves de la plataforma (CWE-770). Solo cuentan claves vigentes
+        (``enabled``, sin ``revoked_at``, sin expirar) del propio usuario.
+
+        Fail closed: si el registro no responde, el conjunto queda vacio y
+        la cuota sigue cerrada - preferible un 402 honesto antes que abrir
+        el techo por una consulta caida.
+        """
+        params = {
+            "select": "provider",
+            "user_id": f"eq.{user.user_id}",
+            "enabled": "eq.true",
+            "revoked_at": "is.null",
+            "or": f"(expires_at.is.null,expires_at.gt.{datetime.now(UTC).isoformat()})",
+        }
+        try:
+            response = self._client.get("/user_api_keys", params=params)
+            response.raise_for_status()
+        except (httpx.HTTPStatusError, httpx.RequestError):
+            return set()
+        return {str(row["provider"]) for row in response.json() if row.get("provider")}
 
     # --- investigations ------------------------------------------------------
 

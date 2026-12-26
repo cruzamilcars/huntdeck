@@ -34,6 +34,8 @@ def store_with(handler) -> SupabaseStore:
 
 def test_reserve_usage_calls_rpc_and_returns_decision() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/user_api_keys":
+            return httpx.Response(200, json=[{"provider": "virustotal"}])
         assert request.url.path == "/rest/v1/rpc/reserve_daily_usage"
         assert request.headers["apikey"] == "test-service-role"
         payload = json.loads(request.read().decode())
@@ -78,6 +80,72 @@ def test_reserve_usage_exhausted() -> None:
     store = store_with(handler)
     user = CurrentUser(user_id="u1", org_id="o1")
     decision = store.reserve_usage(user, date(2026, 1, 1), 10, set())
+
+    assert decision == (False, False, 10, 0, "quota_exhausted")
+
+
+def test_reserve_usage_filters_byok_providers_to_registered_keys() -> None:
+    """CWE-770: solo las claves registradas del usuario viajan al RPC.
+
+    El header X-BYOK-Providers declara ``virustotal,hibp``; el registro
+    (user_api_keys) solo tiene ``virustotal``. El RPC debe recibir unico y
+    exclusivamente la interseccion - ``hibp`` sin clave no desbloquea nada.
+    """
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/user_api_keys":
+            seen["registry"] = dict(request.url.params)
+            return httpx.Response(200, json=[{"provider": "virustotal"}])
+        payload = json.loads(request.read().decode())
+        seen["rpc"] = payload
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "allowed": True,
+                    "used_byok": True,
+                    "free_queries_used": 10,
+                    "byok_queries_used": 1,
+                    "reason": "byok",
+                }
+            ],
+        )
+
+    store = store_with(handler)
+    user = CurrentUser(user_id="u1", org_id="o1")
+    decision = store.reserve_usage(user, date(2026, 1, 1), 10, {"virustotal", "hibp"})
+
+    assert seen["registry"]["user_id"] == "eq.u1"
+    assert seen["registry"]["enabled"] == "eq.true"
+    assert seen["rpc"]["p_byok_providers"] == ["virustotal"]
+    assert decision == (True, True, 10, 1, "byok")
+
+
+def test_reserve_usage_fails_closed_when_key_registry_unreachable() -> None:
+    """Sin registro accesible no hay BYOK: cuota cerrada, nunca abierta."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/user_api_keys":
+            return httpx.Response(404, json={"message": "relation does not exist"})
+        payload = json.loads(request.read().decode())
+        assert payload["p_byok_providers"] == []
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "allowed": False,
+                    "used_byok": False,
+                    "free_queries_used": 10,
+                    "byok_queries_used": 0,
+                    "reason": "quota_exhausted",
+                }
+            ],
+        )
+
+    store = store_with(handler)
+    user = CurrentUser(user_id="u1", org_id="o1")
+    decision = store.reserve_usage(user, date(2026, 1, 1), 10, {"virustotal"})
 
     assert decision == (False, False, 10, 0, "quota_exhausted")
 

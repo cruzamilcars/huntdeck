@@ -1,5 +1,13 @@
 -- 011_api_keys_expiry.sql
 -- Optional expiry for service API keys: verify_api_key (app layer) rejects
 -- expired keys fail-closed. NULL = never expires (legacy keys).
-
-alter table public.api_keys add column if not exists expires_at timestamptz;
+--
+-- Objetivo corregido: la tabla es public.user_api_keys (001 L132), que ya
+-- trae expires_at desde 001 (L144). El objetivo original, public.api_keys,
+-- no existe en el esquema Supabase (es la tabla del store SQLite local,
+-- ver apps/api/app/infrastructure/store.py): en cualquier proyecto nuevo la
+-- cadena de migraciones se rompia aqui con
+--   ERROR: relation "public.api_keys" does not exist
+-- y nada posterior llegaba a aplicarse. Con el objetivo correcto la
+-- sentencia queda como no-op idempotente (add column if not exists).
+alter table public.user_api_keys add column if not exists expires_at timestamptz;

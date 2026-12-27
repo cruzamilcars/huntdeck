@@ -40,13 +40,31 @@ def test_security_headers_present() -> None:
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert "geolocation=()" in response.headers["Permissions-Policy"]
-    # CSP presente y cerrado a framing (clickjacking, CWE-1021).
+    # CSP cerrada (CWE-1021): la API sirve JSON, nunca carga subrecursos ni
+    # debe renderizarse en un frame. base-uri y form-action NO heredan de
+    # default-src: sin declararlos quedan abiertos.
     csp = response.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
-    assert "default-src 'self'" in csp
     assert "base-uri 'none'" in csp
-    assert "object-src 'none'" in csp
-    assert "form-action 'self'" in csp
+    assert "form-action 'none'" in csp
+
+
+def test_csp_excludes_interactive_docs_routes() -> None:
+    """/docs y /redoc son HTML interactivo (Swagger UI: scripts inline y
+    CDN). Sin CSP quedan como estaban: romperlas con default-src 'none'
+    seria una regresion sin beneficio de seguridad real. La API real
+    (JSON) SI lleva la politica completa."""
+    client = TestClient(_app())
+    docs = client.get("/docs")
+    assert docs.status_code == 200
+    assert "Content-Security-Policy" not in docs.headers
+    openapi = client.get("/openapi.json")
+    assert openapi.status_code == 200
+    assert "Content-Security-Policy" not in openapi.headers
+    # Y un endpoint real de la API la conserva.
+    ping = client.get("/ping")
+    assert "Content-Security-Policy" in ping.headers
 
 
 def test_hsts_only_over_https() -> None:
@@ -104,12 +122,14 @@ def test_rate_limit_evicts_stale_identities() -> None:
         "R",
         (),
         {
-            "url": type("U", (), {"path": "/ping"}),
+            "url": type("U", (), {"path": "/ping"})(),
             "headers": {},
-            "client": type("C", (), {"host": "fresh-ip"}),
+            "client": type("C", (), {"host": "fresh-ip"})(),
         },
     )
 
+    # dispatch es async; correr el barrido directamente (la parte sincrónica
+    # vive en dispatch, así que simulamos una llamada real con asyncio).
     import asyncio
 
     async def call_next(_request):

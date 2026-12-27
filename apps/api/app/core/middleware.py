@@ -10,31 +10,48 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import Settings
 
-_MAX_TRACKED_IDENTITIES = 1024
 # Techo del dict de identidades del rate limiter: al alcanzarlo se barren
 # las entradas sin actividad en la ventana actual (amortizado, O(n) cada
 # ~max identidades nuevas).
+_MAX_TRACKED_IDENTITIES = 1024
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    # Rutas de documentacion interactiva (Swagger UI / ReDoc): HTML+JS con
+    # scripts inline y CDN, montados por FastAPI para desarrolladores. Sin
+    # CSP quedan como estaban (sin header); romperlas con default-src
+    # 'none' seria una regresion visible sin beneficio de seguridad real.
+    _DOCS_PREFIXES = ("/docs", "/redoc", "/openapi.json")
+
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        # CSP para proteger contra clickjacking (UI redressing) y otros ataques de framing
-        # La política permite que la app solo sea embebida por sí misma (top-level)
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; "
-            "base-uri 'none'; "
-            "form-action 'self'; "
-            "object-src 'none'; "
-            "frame-ancestors 'none';"
-        )
-        # HSTS solo cuando la respuesta viaja por TLS (directo o detrás de un proxy que reenvía HTTPS)
+        # CSP: X-Frame-Options ya bloquea el framing en navegadores viejos,
+        # pero frame-ancestors es la directiva moderna (y la unica que
+        # cubre el caso de multiples niveles de anidamiento). Una API que
+        # sirve JSON nunca debe renderizarse dentro de un frame: la
+        # respuesta puede terminar en el navegador (descarga de un export,
+        # error con traceback en dev) y ahi el clickjacking es real
+        # (CWE-1021). 'none' por la misma razon que X-Frame-Options: DENY.
+        # default-src 'none' porque la API no carga subrecursos (JSON puro);
+        # base-uri y form-action NO heredan de default-src, se declaran.
+        # Se entrega como header HTTP: los navegadores ignoran
+        # frame-ancestors dentro de un <meta http-equiv> por spec.
+        # /docs, /redoc y /openapi.json (HTML interactivo de dev-tools)
+        # quedan excluidos: sin CSP, como estaban, sin romper Swagger UI.
+        if not request.url.path.startswith(self._DOCS_PREFIXES):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; "
+                "frame-ancestors 'none'; "
+                "base-uri 'none'; "
+                "form-action 'none'"
+            )
+        # HSTS solo cuando la respuesta realmente viaja por TLS (directo o
+        # detrás de un proxy que reenvía el proto): en dev HTTP el header
+        # obligaría al navegador a exigir HTTPS para la API local.
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         if proto == "https":
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
@@ -42,7 +59,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-identity sliding-window rate limiter..."""
+    """Per-identity sliding-window rate limiter.
+
+    Anonymous traffic is bucketed per client IP. Requests carrying an
+    ``X-API-Key`` service credential get their own, much larger bucket (the
+    key itself is validated downstream; here only its fingerprint shapes the
+    identity) so SIEM/CI integrations do not compete with browser traffic.
+    """
 
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
@@ -59,6 +82,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         window_start = now - timedelta(minutes=1)
 
         with self._lock:
+            # Los identificadores nunca se borraban: con IPs rotadas (IPv6
+            # da 2^64) el dict crecía sin techo - agotamiento de memoria
+            # sin gastar cuota. Barrido amortizado cuando el dict crece.
             if len(self._hits) >= _MAX_TRACKED_IDENTITIES:
                 stale = [
                     key for key, hits in self._hits.items() if not hits or hits[-1] < window_start
@@ -70,6 +96,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             while hits and hits[0] < window_start:
                 hits.popleft()
             if len(hits) >= limit:
+                # Retry-After: segundos hasta que el hit mas viejo salga de
+                # la ventana. Sin el, los clientes reintentan a ciegas y
+                # queman la ventana entera en un loop de 429.
                 retry_after = max(1, int((hits[0] + timedelta(minutes=1) - now).total_seconds()))
                 response = Response(
                     content='{"detail":"Rate limit exceeded."}',

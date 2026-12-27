@@ -40,6 +40,13 @@ def test_security_headers_present() -> None:
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert "geolocation=()" in response.headers["Permissions-Policy"]
+    # CSP presente y cerrado a framing (clickjacking, CWE-1021).
+    csp = response.headers["Content-Security-Policy"]
+    assert "frame-ancestors 'none'" in csp
+    assert "default-src 'self'" in csp
+    assert "base-uri 'none'" in csp
+    assert "object-src 'none'" in csp
+    assert "form-action 'self'" in csp
 
 
 def test_hsts_only_over_https() -> None:
@@ -97,14 +104,12 @@ def test_rate_limit_evicts_stale_identities() -> None:
         "R",
         (),
         {
-            "url": type("U", (), {"path": "/ping"})(),
+            "url": type("U", (), {"path": "/ping"}),
             "headers": {},
-            "client": type("C", (), {"host": "fresh-ip"})(),
+            "client": type("C", (), {"host": "fresh-ip"}),
         },
     )
 
-    # dispatch es async; correr el barrido directamente (la parte sincrónica
-    # vive en dispatch, así que simulamos una llamada real con asyncio).
     import asyncio
 
     async def call_next(_request):

@@ -10,11 +10,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import Settings
 
+_MAX_TRACKED_IDENTITIES = 1024
 # Techo del dict de identidades del rate limiter: al alcanzarlo se barren
 # las entradas sin actividad en la ventana actual (amortizado, O(n) cada
 # ~max identidades nuevas).
-_MAX_TRACKED_IDENTITIES = 1024
-
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
@@ -23,9 +22,19 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        # HSTS solo cuando la respuesta realmente viaja por TLS (directo o
-        # detrás de un proxy que reenvía el proto): en dev HTTP el header
-        # obligaría al navegador a exigir HTTPS para la API local.
+        # CSP para proteger contra clickjacking (UI redressing) y otros ataques de framing
+        # La política permite que la app solo sea embebida por sí misma (top-level)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; "
+            "base-uri 'none'; "
+            "form-action 'self'; "
+            "object-src 'none'; "
+            "frame-ancestors 'none';"
+        )
+        # HSTS solo cuando la respuesta viaja por TLS (directo o detrás de un proxy que reenvía HTTPS)
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         if proto == "https":
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
@@ -33,13 +42,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-identity sliding-window rate limiter.
-
-    Anonymous traffic is bucketed per client IP. Requests carrying an
-    ``X-API-Key`` service credential get their own, much larger bucket (the
-    key itself is validated downstream; here only its fingerprint shapes the
-    identity) so SIEM/CI integrations do not compete with browser traffic.
-    """
+    """Per-identity sliding-window rate limiter..."""
 
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
@@ -56,9 +59,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         window_start = now - timedelta(minutes=1)
 
         with self._lock:
-            # Los identificadores nunca se borraban: con IPs rotadas (IPv6
-            # da 2^64) el dict crecía sin techo - agotamiento de memoria
-            # sin gastar cuota. Barrido amortizado cuando el dict crece.
             if len(self._hits) >= _MAX_TRACKED_IDENTITIES:
                 stale = [
                     key for key, hits in self._hits.items() if not hits or hits[-1] < window_start
@@ -70,9 +70,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             while hits and hits[0] < window_start:
                 hits.popleft()
             if len(hits) >= limit:
-                # Retry-After: segundos hasta que el hit mas viejo salga de
-                # la ventana. Sin el, los clientes reintentan a ciegas y
-                # queman la ventana entera en un loop de 429.
                 retry_after = max(1, int((hits[0] + timedelta(minutes=1) - now).total_seconds()))
                 response = Response(
                     content='{"detail":"Rate limit exceeded."}',

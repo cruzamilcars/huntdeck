@@ -44,10 +44,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # quedan excluidos: sin CSP, como estaban, sin romper Swagger UI.
         if not request.url.path.startswith(self._DOCS_PREFIXES):
             response.headers["Content-Security-Policy"] = (
-                "default-src 'none'; "
-                "frame-ancestors 'none'; "
-                "base-uri 'none'; "
-                "form-action 'none'"
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
             )
         # HSTS solo cuando la respuesta realmente viaja por TLS (directo o
         # detrás de un proxy que reenvía el proto): en dev HTTP el header

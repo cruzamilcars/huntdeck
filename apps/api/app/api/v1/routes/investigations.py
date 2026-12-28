@@ -26,6 +26,7 @@ from app.schemas.investigation import (
     InvestigationResponse,
 )
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
+from app.services.idempotency import get_idempotency_store, max_key_length
 from app.services.timeline import (
     DEFAULT_TIMELINE_LIMIT,
     MAX_TIMELINE_LIMIT,
@@ -628,12 +629,14 @@ async def investigate_bulk_text(
 @router.post("/bulk", response_model=BulkInvestigationResponse, status_code=status.HTTP_200_OK)
 async def investigate_bulk(
     payload: BulkInvestigationRequest,
+    response: Response,
     user: CurrentUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
     quota_service=Depends(get_quota_service),
     store=Depends(get_quota_store),
     x_byok_providers: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> BulkInvestigationResponse:
     """Investigate up to ``MAX_BULK_IOCS`` IOCs in one round-trip (alert triage / SOAR).
 
@@ -642,10 +645,37 @@ async def investigate_bulk(
     quota exhaustion is reported per item as ``402``. Exact duplicates are
     investigated once (first-seen order) so a pasted alert list never burns
     quota twice. Investigations run with bounded concurrency and per-item
-    isolation — one failing IOC or provider never fails the batch.
+    isolation - one failing IOC or provider never fails the batch.
     Each successful investigation is persisted best-effort like the single
     endpoint so bulk results also land in history/stats.
+
+    ``Idempotency-Key`` (optional, <=128 chars): a network retry with the same
+    key replays the original response without re-running the OSINT fan-out
+    (``X-Idempotent-Replay: true``) - the #32 dedup is WITHIN a batch, not
+    across requests, and a retried 25-IOC alert used to burn the caller's
+    daily quota a second time. Scoped to the caller's identity.
     """
+    identity = f"{user.user_id}:{user.org_id}"
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key or len(idempotency_key) > max_key_length():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Idempotency-Key must be 1-{max_key_length()} characters.",
+            )
+        replay_store = get_idempotency_store()
+        replay = replay_store.get(identity, idempotency_key)
+        if replay is not None:
+            replay_status, replay_body = replay
+            # El header va en el Response DEVUELTO: mutar el `response` de
+            # FastAPI y devolver otro Response descarta los headers.
+            return Response(
+                content=replay_body,
+                status_code=replay_status,
+                media_type="application/json",
+                headers={"X-Idempotent-Replay": "true"},
+            )
+
     byok_providers = {
         provider.strip() for provider in (x_byok_providers or "").split(",") if provider.strip()
     }
@@ -717,7 +747,7 @@ async def investigate_bulk(
             results.append(outcome)
 
     errors.sort(key=lambda item: item[0])
-    return BulkInvestigationResponse(
+    result = BulkInvestigationResponse(
         results=results,
         errors=[error for _, error in errors],
         summary=BulkSummary(
@@ -727,6 +757,13 @@ async def investigate_bulk(
             failed=len(errors),
         ),
     )
+    # Solo los 200 se guardan para replay: los 4xx limpios no investigaron
+    # nada (sin doble gasto que evitar) y reintentarlos es seguro.
+    if idempotency_key:
+        get_idempotency_store().put(
+            identity, idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
+        )
+    return result
 
 
 @router.post("", response_model=InvestigationResponse, status_code=status.HTTP_200_OK)

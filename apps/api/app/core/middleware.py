@@ -17,12 +17,35 @@ _MAX_TRACKED_IDENTITIES = 1024
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    # Rutas de documentacion interactiva (Swagger UI / ReDoc): HTML+JS con
+    # scripts inline y CDN, montados por FastAPI para desarrolladores. Sin
+    # CSP quedan como estaban (sin header); romperlas con default-src
+    # 'none' seria una regresion visible sin beneficio de seguridad real.
+    _DOCS_PREFIXES = ("/docs", "/redoc", "/openapi.json")
+
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        # CSP: X-Frame-Options ya bloquea el framing en navegadores viejos,
+        # pero frame-ancestors es la directiva moderna (y la unica que
+        # cubre el caso de multiples niveles de anidamiento). Una API que
+        # sirve JSON nunca debe renderizarse dentro de un frame: la
+        # respuesta puede terminar en el navegador (descarga de un export,
+        # error con traceback en dev) y ahi el clickjacking es real
+        # (CWE-1021). 'none' por la misma razon que X-Frame-Options: DENY.
+        # default-src 'none' porque la API no carga subrecursos (JSON puro);
+        # base-uri y form-action NO heredan de default-src, se declaran.
+        # Se entrega como header HTTP: los navegadores ignoran
+        # frame-ancestors dentro de un <meta http-equiv> por spec.
+        # /docs, /redoc y /openapi.json (HTML interactivo de dev-tools)
+        # quedan excluidos: sin CSP, como estaban, sin romper Swagger UI.
+        if not request.url.path.startswith(self._DOCS_PREFIXES):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            )
         # HSTS solo cuando la respuesta realmente viaja por TLS (directo o
         # detrás de un proxy que reenvía el proto): en dev HTTP el header
         # obligaría al navegador a exigir HTTPS para la API local.

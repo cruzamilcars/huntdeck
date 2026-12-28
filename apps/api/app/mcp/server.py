@@ -92,13 +92,22 @@ def mount_mcp(app: FastAPI, *, http_app=None) -> None:
 
 
 class McpAuthMiddleware(BaseHTTPMiddleware):
-    """Guard /mcp with service credentials once real auth is configured.
+    """Guard /mcp following the SAME auth gate as the REST routes.
 
-    Matches the rest of the API: while ``supabase_jwt_secret`` is unset the
-    API runs in anonymous dev mode, so /mcp is open too. When auth is on,
-    callers must present a valid service ``X-API-Key`` (verified against the
-    same store the REST routes use). Interactive MCP clients typically proxy
-    through this as ``Authorization: Bearer <service-key>``.
+    * ``supabase_jwt_secret`` set -> a valid service ``X-API-Key`` (or
+      ``Authorization: Bearer <service-key>``) is required, verified against
+      the same store the REST routes use.
+    * No secret + ``ALLOW_DEV_AUTH=1`` -> open, exactly like the REST dev
+      mode (explicit opt-in).
+    * No secret + no ``ALLOW_DEV_AUTH`` -> **503, fail-closed**. Before this
+      gate the middleware was fail-open here: it described the API "running
+      in anonymous dev mode" while ``supabase_jwt_secret`` is unset — but the
+      REST routes moved to fail-closed in #20/#32 (503 without explicit
+      dev opt-in). With the same (mis)configuration the REST API answered
+      503 while /mcp stayed wide open, and the ``investigate`` tool runs the
+      orchestrator DIRECTLY, skipping the REST free quota entirely (see the
+      tool's docstring): an open /mcp meant unlimited, unauthenticated,
+      quota-free OSINT fan-out to up to 12 providers (CWE-306).
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
@@ -114,6 +123,16 @@ class McpAuthMiddleware(BaseHTTPMiddleware):
                         media_type="application/json",
                         status_code=status.HTTP_401_UNAUTHORIZED,
                     )
+            elif not settings.allow_dev_auth:
+                return Response(
+                    content=(
+                        '{"detail":"Authentication not configured: set SUPABASE_JWT_SECRET, '
+                        "or ALLOW_DEV_AUTH=1 explicitly for local development (the MCP "
+                        'surface no longer opens implicitly)."}'
+                    ),
+                    media_type="application/json",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
         return await call_next(request)
 
 

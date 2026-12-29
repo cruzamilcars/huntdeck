@@ -6,12 +6,23 @@ import type { SessionContext } from "@/lib/api/session";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
-export async function investigateIoc(
-  ioc: string,
-  session: SessionContext | null = null
-): Promise<InvestigationResponse> {
+/**
+ * POST con `Idempotency-Key` + 1 retry automatico en 502/503/504 o fallo de
+ * red, SIEMPRE con la misma key: el primer intento pudo ejecutar la
+ * investigacion (el error fue solo la respuesta) y el backend reproduce el
+ * resultado sin re-ejecutar la fan-out OSINT ni volver a quemar cuota
+ * (paridad con el patron Stripe; backend: #48/#49). Los 4xx NO reintentan:
+ * un error de validacion no se arregla repitiendolo.
+ */
+async function postWithIdempotency(
+  url: string,
+  body: Record<string, unknown>,
+  session: SessionContext | null
+): Promise<Response> {
+  const idempotencyKey = crypto.randomUUID();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey,
   };
   if (session?.accessToken) {
     headers.Authorization = `Bearer ${session.accessToken}`;
@@ -20,11 +31,30 @@ export async function investigateIoc(
     headers["X-Org-Id"] = session.orgId;
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/v1/investigations`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ ioc }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    return response;
+  }
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    await new Promise((r) => setTimeout(r, 500));
+    response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  }
+  return response;
+}
+
+export async function investigateIoc(
+  ioc: string,
+  session: SessionContext | null = null
+): Promise<InvestigationResponse> {
+  const response = await postWithIdempotency(
+    `${API_BASE_URL}/api/v1/investigations`,
+    { ioc },
+    session
+  );
 
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
@@ -95,21 +125,11 @@ export async function investigateBulk(
   iocs: string[],
   session: SessionContext | null = null
 ): Promise<BulkResponse> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (session?.accessToken) {
-    headers.Authorization = `Bearer ${session.accessToken}`;
-  }
-  if (session?.orgId) {
-    headers["X-Org-Id"] = session.orgId;
-  }
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/investigations/bulk`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ iocs }),
-  });
+  const response = await postWithIdempotency(
+    `${API_BASE_URL}/api/v1/investigations/bulk`,
+    { iocs },
+    session
+  );
 
   if (!response.ok) {
     const detail = await response.json().catch(() => null);

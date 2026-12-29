@@ -44,7 +44,10 @@ def create_app() -> FastAPI:
         allow_origins=[str(origin).rstrip("/") for origin in settings.api_cors_origins],
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        # Idempotency-Key es un header custom: sin permitirlo, el preflight
+        # OPTIONS del console (cross-origin) rechaza el POST y la
+        # investigacion nunca ejecuta (el E2E lo detecto).
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
     )
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RateLimitMiddleware, settings=settings)

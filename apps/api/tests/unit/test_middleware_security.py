@@ -149,3 +149,24 @@ def test_rate_limit_health_exempt() -> None:
     client = TestClient(_app(Settings(rate_limit_per_minute=1)))
     for _ in range(10):
         assert client.get("/health").status_code == 200
+
+
+def test_cors_preflight_allows_idempotency_key() -> None:
+    """El console es cross-origin (web :3000 -> API :8000): el POST con el
+    header custom Idempotency-Key dispara un preflight OPTIONS. Sin
+    permitirlo en Access-Control-Allow-Headers, el preflight rechaza y la
+    investigacion nunca ejecuta (el E2E lo detecto en #50)."""
+    from app.main import app
+
+    client = TestClient(app)
+    preflight = client.options(
+        "/api/v1/investigations",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "idempotency-key",
+        },
+    )
+    assert preflight.status_code == 200, preflight.text
+    allowed = preflight.headers.get("access-control-allow-headers", "")
+    assert "idempotency-key" in allowed.lower(), allowed

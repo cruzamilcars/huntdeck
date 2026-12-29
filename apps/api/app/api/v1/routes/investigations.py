@@ -47,6 +47,48 @@ MAX_BULK_IOCS = 25
 _BULK_CONCURRENCY = 5
 
 
+def _idempotency_replay(user: CurrentUser, scope: str, key: str | None) -> Response | None:
+    """Valida la Idempotency-Key y devuelve el Response de replay, o None
+    (sin key / miss). El scope separa endpoints: la respuesta de un bulk
+    (shape BulkInvestigationResponse) nunca se reproduce en un single y
+    viceversa, aunque el cliente reutilice la key.
+    """
+    if key is None:
+        return None
+    key = key.strip()
+    if not key or len(key) > max_key_length():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Idempotency-Key must be 1-{max_key_length()} characters.",
+        )
+    replay = get_idempotency_store().get(f"{user.user_id}:{user.org_id}", f"{scope}|{key}")
+    if replay is None:
+        return None
+    replay_status, replay_body = replay
+    # El header va en el Response DEVUELTO: mutar el `response` de FastAPI
+    # y devolver otro Response descarta los headers.
+    return Response(
+        content=replay_body,
+        status_code=replay_status,
+        media_type="application/json",
+        headers={"X-Idempotent-Replay": "true"},
+    )
+
+
+def _idempotency_save(
+    user: CurrentUser, scope: str, key: str | None, status_code: int, model
+) -> None:
+    """Guarda la respuesta para replay (solo 200: los 4xx limpios no
+    investigaron nada y reintentarlos es seguro)."""
+    if key:
+        get_idempotency_store().put(
+            f"{user.user_id}:{user.org_id}",
+            f"{scope}|{key.strip()}",
+            status_code,
+            model.model_dump_json().encode(),
+        )
+
+
 def parse_bulk_text(text: str, max_iocs: int = MAX_BULK_IOCS) -> tuple[list[str], bool]:
     """Split pasted text into IOCs: newlines/commas/semicolons/tabs,
     trimmed, deduped case-insensitively keeping first-seen casing.
@@ -655,26 +697,11 @@ async def investigate_bulk(
     across requests, and a retried 25-IOC alert used to burn the caller's
     daily quota a second time. Scoped to the caller's identity.
     """
-    identity = f"{user.user_id}:{user.org_id}"
     if idempotency_key is not None:
         idempotency_key = idempotency_key.strip()
-        if not idempotency_key or len(idempotency_key) > max_key_length():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Idempotency-Key must be 1-{max_key_length()} characters.",
-            )
-        replay_store = get_idempotency_store()
-        replay = replay_store.get(identity, idempotency_key)
-        if replay is not None:
-            replay_status, replay_body = replay
-            # El header va en el Response DEVUELTO: mutar el `response` de
-            # FastAPI y devolver otro Response descarta los headers.
-            return Response(
-                content=replay_body,
-                status_code=replay_status,
-                media_type="application/json",
-                headers={"X-Idempotent-Replay": "true"},
-            )
+    replay_response = _idempotency_replay(user, "bulk", idempotency_key)
+    if replay_response is not None:
+        return replay_response
 
     byok_providers = {
         provider.strip() for provider in (x_byok_providers or "").split(",") if provider.strip()
@@ -759,10 +786,7 @@ async def investigate_bulk(
     )
     # Solo los 200 se guardan para replay: los 4xx limpios no investigaron
     # nada (sin doble gasto que evitar) y reintentarlos es seguro.
-    if idempotency_key:
-        get_idempotency_store().put(
-            identity, idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
-        )
+    _idempotency_save(user, "bulk", idempotency_key, status.HTTP_200_OK, result)
     return result
 
 
@@ -775,7 +799,11 @@ async def investigate_ioc(
     quota_service=Depends(get_quota_service),
     store=Depends(get_quota_store),
     x_byok_providers: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> InvestigationResponse:
+    replay_response = _idempotency_replay(user, "single", idempotency_key)
+    if replay_response is not None:
+        return replay_response
     parsed_ioc = parse_ioc(payload.ioc)
     if parsed_ioc.type == IocType.UNKNOWN:
         raise HTTPException(
@@ -808,4 +836,5 @@ async def investigate_ioc(
     except Exception:  # noqa: BLE001 - persistence must never break the response
         logger.exception("Failed to persist investigation")
     http_metrics.inc_investigation("single")
+    _idempotency_save(user, "single", idempotency_key, status.HTTP_200_OK, result)
     return result

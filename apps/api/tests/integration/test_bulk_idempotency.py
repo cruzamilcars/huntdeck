@@ -137,3 +137,41 @@ def test_idempotency_store_expiry_and_scope() -> None:
     # La entrada mas vieja salio; las ultimas siguen.
     assert store2.get("u0", "k") is None
     assert store2.get("u1099", "k") == (200, b"x")
+
+
+def test_idempotency_flood_does_not_evict_other_users() -> None:
+    """CWE-770: sin techo per-identity, UN caller autenticado desplazaba los
+    replays de los demas cuando el store esta lleno: cada put nuevo evicta
+    el mas viejo GLOBAL, asi que un bucle de puts del atacante alcanzaba y
+    expulsaba la key de la victima. Con el techo per-identity, los puts del
+    atacante desplazan SUS keys viejas y la victima sobrevive."""
+    store = IdempotencyStore()
+
+    # Relleno neutro (identidades distintas: el techo per-identity no las
+    # cappea a 1 key).
+    for i in range(1020):
+        store.put(f"u{i}:o1", "k", 200, b"filler")
+    # La victima entra (queda como la entrada mas nueva).
+    store.put("victim:o1", "keep", 200, b"victim-response")
+
+    # El atacante inunda con >1024 puts nuevos de SU identidad: sin techo
+    # per-identity, cada put evicta el mas viejo GLOBAL hasta expulsar la
+    # victima; con el techo, sus propios puts desplazan SUS keys.
+    for i in range(1030):
+        store.put("attacker:o1", f"flood-{i}", 200, f"attacker-{i}".encode())
+
+    # El replay de la victima sobrevive al flood.
+    assert store.get("victim:o1", "keep") == (200, b"victim-response")
+
+
+def test_idempotency_per_identity_cap_evicts_oldest_own() -> None:
+    """El techo per-identity evicta la key mas vieja DEL PROPIO caller:
+    65 keys de u1 -> la primera sale, las 64 ultimas siguen."""
+    store = IdempotencyStore()
+    for i in range(65):
+        store.put("u1:o1", f"k{i}", 200, f"body-{i}".encode())
+    assert store.get("u1:o1", "k0") is None
+    assert store.get("u1:o1", "k64") == (200, b"body-64")
+    # Y ningun caller ajeno fue desplazado por el flood de u1.
+    store.put("other:o1", "other", 200, b"other-body")
+    assert store.get("other:o1", "other") == (200, b"other-body")

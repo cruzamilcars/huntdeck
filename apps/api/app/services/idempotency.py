@@ -14,6 +14,13 @@ Diseno:
   (``middleware.py``): ``_MAX_ENTRIES`` entradas; si aun asi sigue lleno
   de keys nuevas, sale la mas vieja por timestamp (techo duro, nunca
   crece sin techo).
+- Techo PER-IDENTITY (``_MAX_PER_IDENTITY``): sin el, un solo caller
+  autenticado llenaba el techo global con keys nuevas y DESPLAZABA los
+  replays de los demas (eviction global del mas viejo) - la garantia de
+  replay era desplazable cross-tenant con un bucle de requests (familia
+  CWE-770, como el dict sin techo del rate limiter). Ahora cada identity
+  lleva su propio techo: el flood de un atacante solo desplaza SUS
+  propias keys.
 - TTL 24h: pasado ese tiempo la key expira y un retry vuelve a ejecutar
   (el resultado de un triage viejo no debe revivir un dia despues).
 """
@@ -22,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Lock
 
 _MAX_ENTRIES = 1024
+_MAX_PER_IDENTITY = 64
 _TTL = timedelta(hours=24)
 _MAX_KEY_LEN = 128
 
@@ -61,6 +69,13 @@ class IdempotencyStore:
                 if len(self._entries) >= _MAX_ENTRIES:
                     oldest = min(self._entries, key=lambda k: self._entries[k][2])
                     del self._entries[oldest]
+            # Techo per-identity: el flood de keys nuevas de UN caller
+            # desplaza SUS keys viejas, nunca las de otro caller.
+            if (identity, key) not in self._entries:
+                own = [k for k in self._entries if k[0] == identity]
+                if len(own) >= _MAX_PER_IDENTITY:
+                    oldest_own = min(own, key=lambda k: self._entries[k][2])
+                    del self._entries[oldest_own]
             self._entries[(identity, key)] = (status_code, body, now)
 
 

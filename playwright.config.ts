@@ -17,8 +17,14 @@ export default defineConfig({
       command: `${python} -m uvicorn app.main:app --host 127.0.0.1 --port 8000`,
       cwd: "./apps/api",
       // E2E es entorno de prueba: opt-in explicito al dev auth (el default
-      // de la API es fail-closed sin SUPABASE_JWT_SECRET).
-      env: { MCP_MOCK_ALL: "1", ALLOW_DEV_AUTH: "1" },
+      // de la API es fail-closed sin SUPABASE_JWT_SECRET). DAILY_FREE_QUOTA
+      // alto por el mismo criterio del conftest de pytest: el suite E2E
+      // comparte UNA cuota diaria global (fullyParallel + watchlist
+      // auto-rechecks que reservan cuota desde #41) y con el default de 10
+      // los ultimos tests recibian 402 a mitad del flujo (flaky de cuota,
+      // no de producto; los caminos de agotamiento se cubren con valores
+      // explicitos en los tests de cuota).
+      env: { MCP_MOCK_ALL: "1", ALLOW_DEV_AUTH: "1", DAILY_FREE_QUOTA: "1000" },
       url: "http://127.0.0.1:8000/api/v1/system/providers",
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

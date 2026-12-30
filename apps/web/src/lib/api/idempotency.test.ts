@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { investigateBulk, investigateIoc } from "@/lib/api/investigations";
+import { investigateBulk, investigateIoc, recheckWatchItem } from "@/lib/api/investigations";
 
 function jsonResponse(jsonBody: unknown, ok = true, status = 200) {
   const json = vi.fn().mockResolvedValue(jsonBody);
@@ -74,5 +74,26 @@ describe("Idempotency-Key del cliente de investigacion", () => {
 
     await expect(investigateIoc("no es un ioc")).rejects.toThrow("malformed");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("el recheck de watchlist manda Idempotency-Key y reintenta 502 con la MISMA key", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "bad gateway" }, false, 502))
+      .mockResolvedValueOnce(
+        jsonResponse({ ioc: { normalized: "8.8.8.8" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await recheckWatchItem("8.8.8.8");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const url1 = fetchMock.mock.calls[0][0] as string;
+    expect(url1).toContain("/api/v1/watchlist/8.8.8.8/recheck");
+    const key1 = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    const key2 = (fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>;
+    expect(key1["Idempotency-Key"]).toBeTruthy();
+    expect(key2["Idempotency-Key"]).toBe(key1["Idempotency-Key"]);
+    expect(result).toEqual({ ioc: { normalized: "8.8.8.8" } });
   });
 });

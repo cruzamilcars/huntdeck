@@ -423,10 +423,17 @@ export async function recheckWatchItem(
   normalizedIoc: string,
   session: SessionContext | null = null
 ): Promise<InvestigationResponse> {
-  const result = await apiRequest(
-    `/api/v1/watchlist/${encodeURIComponent(normalizedIoc)}/recheck`,
-    session,
-    { method: "POST" }
+  // El recheck consume cuota OSINT (#41) — misma idempotencia que
+  // investigateIoc/investigateBulk (#50): key + 1 retry en 502/503/504/red
+  // con la MISMA key (backend scope "recheck", PR #53).
+  const response = await postWithIdempotency(
+    `${API_BASE_URL}/api/v1/watchlist/${encodeURIComponent(normalizedIoc)}/recheck`,
+    {},
+    session
   );
-  return result as InvestigationResponse;
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.detail ?? "Recheck failed.");
+  }
+  return response.json() as Promise<InvestigationResponse>;
 }

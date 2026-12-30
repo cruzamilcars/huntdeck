@@ -11,6 +11,7 @@ from app.domain.quota.service import QuotaDecision, get_quota_service, get_quota
 from app.schemas.investigation import InvestigationResponse
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
 from app.services.webhooks import maybe_notify_drift
+from .investigations import _idempotency_replay, _idempotency_save
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,15 @@ async def recheck_watch_item(
     settings: Settings = Depends(get_settings),
     quota_service=Depends(get_quota_service),
     x_byok_providers: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> InvestigationResponse:
+    # Mismo patron de #48/#49 (bulk/single): un retry de red en el recheck
+    # re-ejecutaba la fan-out OSINT y quemaba cuota otra vez. Con la key, el
+    # retry reproduce la respuesta original. Scope propio ("recheck") para
+    # no cruzar shapes con bulk/single.
+    replay_response = _idempotency_replay(user, "recheck", idempotency_key)
+    if replay_response is not None:
+        return replay_response
     items = store.list_watch_items(user)
     target = next((item for item in items if item["normalized_ioc"] == normalized_ioc), None)
     if target is None:
@@ -218,4 +227,5 @@ async def recheck_watch_item(
         severity=str(result.risk.severity),
         score=result.risk.score,
     )
+    _idempotency_save(user, "recheck", idempotency_key, status.HTTP_200_OK, result)
     return result

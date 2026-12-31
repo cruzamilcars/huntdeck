@@ -10,7 +10,7 @@ from app.domain.ioc.types import IocType
 from app.domain.quota.service import QuotaDecision, get_quota_service, get_quota_store
 from app.schemas.investigation import InvestigationResponse
 from app.services.orchestrator import InvestigationOrchestrator, get_orchestrator
-from app.services.webhooks import maybe_notify_drift
+from app.services.webhooks import schedule_drift_notification
 from .investigations import _idempotency_replay, _idempotency_save
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ async def list_watchlist(
             store.touch_watch_item(
                 user, item["normalized_ioc"], result.risk.score, result.risk.severity
             )
-            await maybe_notify_drift(
+            schedule_drift_notification(
                 settings,
                 normalized_ioc=item["normalized_ioc"],
                 ioc_type=str(item.get("ioc_type") or ""),
@@ -218,7 +218,7 @@ async def recheck_watch_item(
         store.touch_watch_item(user, normalized_ioc, result.risk.score, result.risk.severity)
     except Exception:  # noqa: BLE001 - recheck must not fail because of persistence
         logger.exception("Failed to update watch item %s", normalized_ioc)
-    await maybe_notify_drift(
+    schedule_drift_notification(
         settings,
         normalized_ioc=normalized_ioc,
         ioc_type=str(target.get("ioc_type") or ""),

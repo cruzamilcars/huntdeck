@@ -9,6 +9,7 @@ No retries (the next re-check re-detects nothing — drift is a one-shot
 transition; at-most-once delivery is documented, not disguised).
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -19,6 +20,11 @@ from typing import Any
 import httpx
 
 logger = logging.getLogger(__name__)
+
+# Referencias a las tasks de entrega en vuelo: sin el set, asyncio puede
+# recolectar una task pendiente a mitad del POST (el loop no guarda refs de
+# tasks fire-and-forget). discard al terminar = set siempre vacio en reposo.
+_pending: set[asyncio.Task[bool]] = set()
 
 
 def build_drift_payload(
@@ -94,3 +100,46 @@ async def maybe_notify_drift(
     )
     signature = sign_body(body, getattr(settings, "webhook_signing_secret", None))
     return await post_webhook(url, body, signature, transport=transport)
+
+
+def schedule_drift_notification(
+    settings: Any,
+    *,
+    normalized_ioc: str,
+    ioc_type: str,
+    previous_severity: str | None,
+    previous_score: int | None,
+    severity: str,
+    score: int,
+    transport: httpx.BaseTransport | None = None,
+) -> None:
+    """Fire-and-forget: la entrega del webhook NO bloquea la respuesta del
+    caller. Antes los call sites hacian ``await maybe_notify_drift(...)`` en
+    el request path — un webhook lento retrasaba la respuesta del recheck o
+    del GET de la watchlist hasta 5s por drift (un poller de SIEM se los
+    comia todos). La entrega sigue siendo best-effort con timeout 5s y
+    never-raises dentro de ``post_webhook``; aqui solo se deja de esperarla.
+    Sin WEBHOOK_URL no se crea task (cero overhead en el camino frecuente).
+    """
+    if not getattr(settings, "webhook_url", None):
+        return
+    try:
+        task = asyncio.create_task(
+            maybe_notify_drift(
+                settings,
+                normalized_ioc=normalized_ioc,
+                ioc_type=ioc_type,
+                previous_severity=previous_severity,
+                previous_score=previous_score,
+                severity=severity,
+                score=score,
+                transport=transport,
+            )
+        )
+    except RuntimeError:
+        # Sin event loop (uso fuera de un handler async): entrega perdida
+        # best-effort, nunca un crash por el webhook.
+        logger.warning("drift notification skipped: no running event loop")
+        return
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)

@@ -1,5 +1,6 @@
 """Verdict-drift webhooks: signed payload, gating, best-effort delivery."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -8,10 +9,12 @@ import httpx
 import pytest
 
 from app.core.config import Settings
+from app.services import webhooks as webhooks_mod
 from app.services.webhooks import (
     build_drift_payload,
     maybe_notify_drift,
     post_webhook,
+    schedule_drift_notification,
     sign_body,
 )
 
@@ -129,3 +132,46 @@ async def test_maybe_notify_gating() -> None:
         is True
     )
     assert seen["url"] == "https://hooks.example/x"
+
+
+@pytest.mark.asyncio
+async def test_schedule_delivers_in_background() -> None:
+    """Fire-and-forget: schedule NO espera el POST (la respuesta del caller
+    no se retrasa por el webhook) y la entrega ocurre en la task de fondo."""
+    seen, transport = _capture(204)
+    schedule_drift_notification(
+        Settings(webhook_url="https://hooks.example/huntdeck", webhook_signing_secret=None),
+        normalized_ioc="evil.example",
+        ioc_type="domain",
+        previous_severity="low",
+        previous_score=12,
+        severity="critical",
+        score=90,
+        transport=transport,
+    )
+    # La task corre en el loop del test: esperar el set _pending (referencia
+    # viva de las tasks en vuelo) hasta que la entrega termine.
+    while webhooks_mod._pending:
+        await asyncio.sleep(0)
+    assert seen["url"] == "https://hooks.example/huntdeck"
+    assert seen["headers"]["x-huntdeck-event"] == "verdict.changed"
+
+
+@pytest.mark.asyncio
+async def test_schedule_sin_url_no_crea_task() -> None:
+    """Sin WEBHOOK_URL: schedule no crea task ni entrega (cero overhead en
+    el camino frecuente)."""
+    seen, transport = _capture()
+    schedule_drift_notification(
+        Settings(webhook_url=None),
+        normalized_ioc="evil.example",
+        ioc_type="domain",
+        previous_severity="low",
+        previous_score=12,
+        severity="critical",
+        score=90,
+        transport=transport,
+    )
+    await asyncio.sleep(0)
+    assert seen.get("url") is None
+    assert not webhooks_mod._pending

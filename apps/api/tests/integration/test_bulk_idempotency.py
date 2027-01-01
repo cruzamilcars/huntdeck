@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.agents.mcp.mock_server import MockMcpClient
 from app.domain.quota.service import InMemoryQuotaService
 from app.main import app
-from app.services.idempotency import IdempotencyStore
+from app.services.idempotency import InMemoryIdempotencyBackend
 from app.services.orchestrator import _MOCK_NAMES, InvestigationOrchestrator, get_orchestrator
 from app.domain.quota.service import get_quota_service, get_quota_store
 
@@ -118,7 +118,7 @@ def test_idempotency_store_expiry_and_scope() -> None:
     techo de entradas se mantiene (barrido + eviction del mas viejo)."""
     from datetime import UTC, datetime, timedelta
 
-    store = IdempotencyStore()
+    store = InMemoryIdempotencyBackend()
     store.put("u1:o1", "k1", 200, b"first")
     assert store.get("u1:o1", "k1") == (200, b"first")
     # Scope: otra identidad con la misma key -> miss.
@@ -130,7 +130,7 @@ def test_idempotency_store_expiry_and_scope() -> None:
     assert store.get("u1:o1", "old") is None
 
     # Techo: llenar con keys nuevas y verificar que el dict no crece sin techo.
-    store2 = IdempotencyStore()
+    store2 = InMemoryIdempotencyBackend()
     for i in range(1100):
         store2.put(f"u{i}", "k", 200, b"x")
     assert len(store2._entries) <= 1024
@@ -145,7 +145,7 @@ def test_idempotency_flood_does_not_evict_other_users() -> None:
     el mas viejo GLOBAL, asi que un bucle de puts del atacante alcanzaba y
     expulsaba la key de la victima. Con el techo per-identity, los puts del
     atacante desplazan SUS keys viejas y la victima sobrevive."""
-    store = IdempotencyStore()
+    store = InMemoryIdempotencyBackend()
 
     # Relleno neutro (identidades distintas: el techo per-identity no las
     # cappea a 1 key).
@@ -167,7 +167,7 @@ def test_idempotency_flood_does_not_evict_other_users() -> None:
 def test_idempotency_per_identity_cap_evicts_oldest_own() -> None:
     """El techo per-identity evicta la key mas vieja DEL PROPIO caller:
     65 keys de u1 -> la primera sale, las 64 ultimas siguen."""
-    store = IdempotencyStore()
+    store = InMemoryIdempotencyBackend()
     for i in range(65):
         store.put("u1:o1", f"k{i}", 200, f"body-{i}".encode())
     assert store.get("u1:o1", "k0") is None

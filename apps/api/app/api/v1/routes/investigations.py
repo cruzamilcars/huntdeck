@@ -634,12 +634,14 @@ def _render_stix_many(results: list[InvestigationResponse]) -> str:
 @router.post("/bulk/text", response_model=BulkInvestigationResponse, status_code=status.HTTP_200_OK)
 async def investigate_bulk_text(
     payload: BulkTextRequest,
+    response: Response,
     user: CurrentUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     orchestrator: InvestigationOrchestrator = Depends(get_orchestrator),
     quota_service=Depends(get_quota_service),
     store=Depends(get_quota_store),
     x_byok_providers: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> BulkInvestigationResponse:
     """Bulk triage from raw pasted text (one IOC per line / comma separated).
 
@@ -648,7 +650,15 @@ async def investigate_bulk_text(
     the exact ``POST /investigations/bulk`` flow. ``truncated`` in the
     response is True when unique entries exceeded the cap. Empty after
     parsing -> 422 without consuming quota.
+
+    ``Idempotency-Key`` (optional): mismo patron que ``POST /bulk`` (#48) —
+    el retry de un SIEM que manda texto pegado reproduce la respuesta sin
+    re-ejecutar la fan-out. Scope propio ("bulk-text") para no cruzar con
+    el bulk JSON (el shape lleva ``truncated`` extra).
     """
+    replay_response = _idempotency_replay(user, "bulk-text", idempotency_key)
+    if replay_response is not None:
+        return replay_response
     iocs, truncated = parse_bulk_text(payload.text)
     if not iocs:
         raise HTTPException(
@@ -657,14 +667,17 @@ async def investigate_bulk_text(
         )
     result = await investigate_bulk(
         payload=BulkInvestigationRequest(iocs=iocs),
+        response=response,
         user=user,
         settings=settings,
         orchestrator=orchestrator,
         quota_service=quota_service,
         store=store,
         x_byok_providers=x_byok_providers,
+        idempotency_key=None,  # el scope/replay vive en ESTE handler (bulk-text)
     )
     result.truncated = truncated
+    _idempotency_save(user, "bulk-text", idempotency_key, status.HTTP_200_OK, result)
     return result
 
 

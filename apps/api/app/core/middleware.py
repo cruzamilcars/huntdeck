@@ -5,6 +5,7 @@ from hashlib import sha256
 from threading import Lock
 from typing import Callable
 
+import jwt
 from fastapi import Request, Response, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -122,6 +123,31 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if api_key:
             fingerprint = sha256(api_key.encode()).hexdigest()[:12]
             return f"key:{fingerprint}", self.settings.service_rate_limit_per_minute
+        # Bearer JWT: bucket PROPIO por el claim `sub` (el user_id del token)
+        # — los tokens ROTAN cada hora (el fingerprint del token crudo seria
+        # bypaseable rotando; el sub es la identidad estable). Sin el branch,
+        # los usuarios autenticados compartian el bucket anonimo con toda su
+        # IP: detras de un NAT corporativo, un usuario saturado limitaba a
+        # todos. El token se decodifica SIN verificar firma (la auth es
+        # downstream, #20/#32): aqui solo se extrae el sub para shaped la
+        # identidad — un token invalido cae al bucket de su IP (fail-closed
+        # al bucket compartido).
+        bearer = request.headers.get("authorization")
+        if bearer and bearer.lower().startswith("bearer ") and self.settings.supabase_jwt_secret:
+            token = bearer[7:].strip()
+            try:
+                claims = jwt.decode(
+                    token,
+                    self.settings.supabase_jwt_secret,
+                    algorithms=["HS256"],
+                    audience="authenticated",
+                    options={"verify_signature": True, "verify_aud": False},
+                )
+                sub = claims.get("sub")
+                if sub:
+                    return f"bearer:{sub}", self.settings.rate_limit_per_minute
+            except jwt.PyJWTError:
+                pass  # token invalido: bucket de IP (como anonimo)
         client = request.client.host if request.client else "unknown"
         return client, self.settings.rate_limit_per_minute
 

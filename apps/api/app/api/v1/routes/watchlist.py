@@ -227,5 +227,7 @@ async def recheck_watch_item(
         severity=str(result.risk.severity),
         score=result.risk.score,
     )
-    _idempotency_save(user, "recheck", idempotency_key, status.HTTP_200_OK, result)
+    _idempotency_save(
+        user, "recheck", idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
+    )
     return result

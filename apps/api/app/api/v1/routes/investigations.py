@@ -76,16 +76,18 @@ def _idempotency_replay(user: CurrentUser, scope: str, key: str | None) -> Respo
 
 
 def _idempotency_save(
-    user: CurrentUser, scope: str, key: str | None, status_code: int, model
+    user: CurrentUser, scope: str, key: str | None, status_code: int, body: bytes
 ) -> None:
     """Guarda la respuesta para replay (solo 200: los 4xx limpios no
-    investigaron nada y reintentarlos es seguro)."""
+    investigaron nada y reintentarlos es seguro). Los callers serializan:
+    modelos pydantic con ``model_dump_json().encode()`` y respuestas
+    renderizadas (STIX) con el string encode."""
     if key:
         get_idempotency_store().put(
             f"{user.user_id}:{user.org_id}",
             f"{scope}|{key.strip()}",
             status_code,
-            model.model_dump_json().encode(),
+            body,
         )
 
 
@@ -307,6 +309,7 @@ async def export_investigations_bulk_stix(
     quota_service=Depends(get_quota_service),
     store=Depends(get_quota_store),
     x_byok_providers: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> Response:
     """STIX 2.1 bundle for a whole triage batch in one round-trip.
 
@@ -317,7 +320,15 @@ async def export_investigations_bulk_stix(
     investigated once. If nothing succeeded the dominant error is returned
     (402 when every valid IOC hit quota, else 422). Investigations are
     persisted best-effort like the other export paths.
+
+    ``Idempotency-Key`` (optional): mismo patron que los endpoints que
+    investigan (#48/#49/#53/#56) — el retry de un SOAR reproduce el bundle
+    sin re-ejecutar la fan-out de los IOCs que investigo. Scope propio
+    ("stix-bulk").
     """
+    replay_response = _idempotency_replay(user, "stix-bulk", idempotency_key)
+    if replay_response is not None:
+        return replay_response
     byok_providers = {
         provider.strip() for provider in (x_byok_providers or "").split(",") if provider.strip()
     }
@@ -367,8 +378,10 @@ async def export_investigations_bulk_stix(
 
     http_metrics.inc_export("stix_bulk", len(results))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    body = _render_stix_many(results)
+    _idempotency_save(user, "stix-bulk", idempotency_key, status.HTTP_200_OK, body.encode())
     return Response(
-        content=_render_stix_many(results),
+        content=body,
         media_type="application/stix+json; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="huntdeck-bulk-{stamp}.stix"',
@@ -677,7 +690,9 @@ async def investigate_bulk_text(
         idempotency_key=None,  # el scope/replay vive en ESTE handler (bulk-text)
     )
     result.truncated = truncated
-    _idempotency_save(user, "bulk-text", idempotency_key, status.HTTP_200_OK, result)
+    _idempotency_save(
+        user, "bulk-text", idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
+    )
     return result
 
 
@@ -799,7 +814,9 @@ async def investigate_bulk(
     )
     # Solo los 200 se guardan para replay: los 4xx limpios no investigaron
     # nada (sin doble gasto que evitar) y reintentarlos es seguro.
-    _idempotency_save(user, "bulk", idempotency_key, status.HTTP_200_OK, result)
+    _idempotency_save(
+        user, "bulk", idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
+    )
     return result
 
 
@@ -849,5 +866,7 @@ async def investigate_ioc(
     except Exception:  # noqa: BLE001 - persistence must never break the response
         logger.exception("Failed to persist investigation")
     http_metrics.inc_investigation("single")
-    _idempotency_save(user, "single", idempotency_key, status.HTTP_200_OK, result)
+    _idempotency_save(
+        user, "single", idempotency_key, status.HTTP_200_OK, result.model_dump_json().encode()
+    )
     return result
